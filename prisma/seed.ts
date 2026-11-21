@@ -23,7 +23,6 @@ async function main() {
   await prisma.signature.deleteMany();
   await prisma.review.deleteMany();
   await prisma.labResult.deleteMany();
-  await prisma.inboxQueue.deleteMany();
   await prisma.transaction.deleteMany();
   await prisma.user.deleteMany();
   await prisma.doctor.deleteMany();

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { getAllPackages, generateResults } from "@/lib/data";
+import { generateResults } from "@/lib/data";
 import {
   applyMapping,
   buildQueryPreview,
@@ -15,7 +15,10 @@ import { useCheckup } from "@/lib/store";
 import { FlagTag } from "@/components/StepBadge";
 
 export default function MappingPage() {
-  const { config, setConfig } = useCheckup();
+  const { config, setConfig, txns } = useCheckup();
+  // แพ็กเกจที่มีคิวตรวจอ้างถึง — ลบไม่ได้ (ไม่งั้นรายงานเก่าหาแพ็กเกจไม่เจอ)
+  const usedPkgCodes = useMemo(() => new Set(txns.map((t) => t.packageId)), [txns]);
+  const [newPkg, setNewPkg] = useState<{ code: string; name: string; copyFrom: string } | null>(null);
   const [draft, setDraft] = useState<MappingConfig>(config);
   const [testMsg, setTestMsg] = useState("");
   const [savedMsg, setSavedMsg] = useState("");
@@ -90,17 +93,54 @@ export default function MappingPage() {
     setSavedMsg("บันทึกแล้ว — การ sync ครั้งถัดไปจะใช้โครงสร้างนี้");
   }
 
-  function togglePkgItem(pkgId: string, key: string) {
+  // ④ เพิ่ม/ลดรายการตรวจในแพ็กเกจ — keys เป็นชื่อรายการ (หรือทั้งกลุ่ม)
+  function addPkgItems(pkgId: string, keys: string[]) {
     setDraft((d) => {
       const cur = d.packages[pkgId] ?? [];
-      return {
-        ...d,
-        packages: {
-          ...d.packages,
-          [pkgId]: cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key],
-        },
-      };
+      return { ...d, packages: { ...d.packages, [pkgId]: [...cur, ...keys.filter((k) => !cur.includes(k))] } };
     });
+  }
+  // ④ สร้าง / แก้ชื่อ / ลบแพ็กเกจ (เก็บใน draft — มีผลเมื่อกดบันทึกโครงสร้าง)
+  function suggestPkgCode(d: MappingConfig): string {
+    for (let c = 68; c <= 90; c++) {
+      const code = `PKG-${String.fromCharCode(c)}`;
+      if (!d.packageMeta.some((p) => p.code === code)) return code;
+    }
+    return `PKG-${d.packageMeta.length + 1}`;
+  }
+  function createPackage() {
+    if (!newPkg) return;
+    const code = newPkg.code.trim().toUpperCase();
+    const name = newPkg.name.trim();
+    if (!code || !name) return setSavedMsg("⚠️ สร้างแพ็กเกจ: ต้องระบุทั้งรหัสและชื่อ");
+    if (draft.packageMeta.some((p) => p.code === code)) return setSavedMsg(`⚠️ รหัส ${code} มีอยู่แล้ว`);
+    setDraft((d) => ({
+      ...d,
+      packageMeta: [...d.packageMeta, { code, name, price: 0, hasEkg: false }],
+      packages: { ...d.packages, [code]: newPkg.copyFrom ? [...(d.packages[newPkg.copyFrom] ?? [])] : [] },
+    }));
+    setNewPkg(null);
+    setSavedMsg("");
+  }
+  function renamePackage(code: string, name: string) {
+    setDraft((d) => ({ ...d, packageMeta: d.packageMeta.map((p) => (p.code === code ? { ...p, name } : p)) }));
+  }
+  function deletePackage(code: string) {
+    if (usedPkgCodes.has(code)) return;
+    if (!window.confirm(`ลบแพ็กเกจ ${code}? (มีผลเมื่อกดบันทึกโครงสร้าง)`)) return;
+    setDraft((d) => {
+      const pk = { ...d.packages };
+      delete pk[code];
+      return { ...d, packageMeta: d.packageMeta.filter((p) => p.code !== code), packages: pk };
+    });
+    if (previewPkg === code) setPreviewPkg(draft.packageMeta.find((p) => p.code !== code)?.code ?? "");
+  }
+
+  function removePkgItems(pkgId: string, keys: string[]) {
+    setDraft((d) => ({
+      ...d,
+      packages: { ...d.packages, [pkgId]: (d.packages[pkgId] ?? []).filter((k) => !keys.includes(k)) },
+    }));
   }
 
   const preview = useMemo(() => {
@@ -115,7 +155,7 @@ export default function MappingPage() {
     );
     // รายการที่เพิ่มเองยังไม่มีแหล่งข้อมูลจำลอง — แสดงเป็นแถวรอข้อมูลจริงจาก MIS
     const customs = draft.items
-      .filter((i) => i.custom && i.enabled && i.key.trim())
+      .filter((i) => i.custom && i.enabled && i.key.trim() && memberKeys.includes(i.key))
       .map((i) => ({
         group: i.group,
         item: i.key,
@@ -416,35 +456,176 @@ export default function MappingPage() {
 
       {/* 4) โครงสร้าง package */}
       <section className="mt-6 rounded-xl border border-gray-200 bg-white p-5">
-        <h2 className="mb-3 text-sm font-semibold text-gray-700">
+        <h2 className="text-sm font-semibold text-gray-700">
           ④ โครงสร้าง Package — รายการตรวจที่อยู่ในแต่ละแพ็กเกจ
         </h2>
+        <p className="mb-3 mt-1 text-xs text-gray-500">
+          สร้างแพ็กเกจใหม่ได้ที่การ์ดสุดท้าย · แก้ชื่อที่หัวการ์ด · กด ✕ เอารายการออก · “+ เพิ่มรายการตรวจ” เพิ่มทีละรายการหรือทั้งกลุ่ม · เสร็จแล้วกด “บันทึกโครงสร้าง” ด้านบน
+        </p>
         <div className="grid gap-4 lg:grid-cols-3">
-          {getAllPackages().map((p) => (
-            <div key={p.id} className="rounded-lg border border-gray-200 p-3">
-              <div className="mb-2 text-xs font-semibold text-gray-700">{p.name}</div>
-              <div className="flex flex-wrap gap-1">
-                {draft.items
-                  .filter((i) => i.enabled && i.key.trim())
-                  .map((i) => {
-                    const on = (draft.packages[p.id] ?? []).includes(i.key);
+          {draft.packageMeta.map((pm) => {
+            const p = { id: pm.code, name: pm.name };
+            const inUse = usedPkgCodes.has(p.id);
+            const active = draft.items.filter((i) => i.enabled && i.key.trim());
+            const members = draft.packages[p.id] ?? [];
+            const inPkg = active.filter((i) => members.includes(i.key));
+            const notIn = active.filter((i) => !members.includes(i.key));
+            const groupsOf = (list: typeof active) => [...new Set(list.map((i) => i.group))];
+            return (
+              <div key={p.id} className="flex flex-col rounded-lg border border-gray-200">
+                <div className="flex items-center gap-2 border-b border-gray-100 px-3 py-2">
+                  <span className="shrink-0 rounded bg-gray-100 px-1.5 py-0.5 font-mono text-[10px] text-gray-500">{p.id}</span>
+                  <input
+                    value={p.name}
+                    onChange={(e) => renamePackage(p.id, e.target.value)}
+                    aria-label={`ชื่อแพ็กเกจ ${p.id}`}
+                    className="min-w-0 flex-1 rounded border border-transparent px-1 py-0.5 text-xs font-semibold text-gray-700 hover:border-gray-200 focus:border-teal-400 focus:outline-none"
+                  />
+                  <span className="shrink-0 rounded-full bg-teal-100 px-2 py-0.5 text-[11px] font-semibold text-teal-800">
+                    {inPkg.length}
+                  </span>
+                  <button
+                    onClick={() => deletePackage(p.id)}
+                    disabled={inUse}
+                    title={inUse ? "มีคิวตรวจใช้แพ็กเกจนี้อยู่ — ลบไม่ได้" : "ลบแพ็กเกจ"}
+                    aria-label={`ลบแพ็กเกจ ${p.id}`}
+                    className="shrink-0 rounded px-1 text-xs text-gray-300 hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-gray-300"
+                  >
+                    🗑
+                  </button>
+                </div>
+
+                <div className="flex-1 space-y-2 px-3 py-2">
+                  {inPkg.length === 0 && (
+                    <div className="py-4 text-center text-xs text-gray-400">ยังไม่มีรายการตรวจในแพ็กเกจนี้</div>
+                  )}
+                  {groupsOf(inPkg).map((g) => {
+                    const items = inPkg.filter((i) => i.group === g);
                     return (
-                      <button
-                        key={i.key}
-                        onClick={() => togglePkgItem(p.id, i.key)}
-                        className={`rounded-full px-2 py-0.5 text-[10px] ${
-                          on
-                            ? "bg-teal-100 font-semibold text-teal-800"
-                            : "bg-gray-100 text-gray-400 hover:bg-gray-200"
-                        }`}
-                      >
-                        {i.key}
-                      </button>
+                      <div key={g}>
+                        <div className="flex items-center justify-between text-[11px] font-semibold text-gray-500">
+                          {g}
+                          <button
+                            onClick={() => removePkgItems(p.id, items.map((i) => i.key))}
+                            className="font-normal text-gray-400 hover:text-red-600"
+                            title={`เอากลุ่ม ${g} ออกทั้งกลุ่ม`}
+                          >
+                            ลบทั้งกลุ่ม
+                          </button>
+                        </div>
+                        <ul className="mt-0.5">
+                          {items.map((i) => (
+                            <li
+                              key={i.key}
+                              className="group flex items-center justify-between rounded px-1.5 py-0.5 text-xs hover:bg-gray-50"
+                            >
+                              <span>{i.key}</span>
+                              <button
+                                onClick={() => removePkgItems(p.id, [i.key])}
+                                aria-label={`เอา ${i.key} ออกจาก ${p.name}`}
+                                className="rounded px-1 text-gray-300 hover:bg-red-50 hover:text-red-600"
+                              >
+                                ✕
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
                     );
                   })}
+                </div>
+
+                <div className="border-t border-gray-100 px-3 py-2">
+                  <select
+                    value=""
+                    disabled={notIn.length === 0}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (v.startsWith("group:")) {
+                        const g = v.slice(6);
+                        addPkgItems(p.id, notIn.filter((i) => i.group === g).map((i) => i.key));
+                      } else if (v) addPkgItems(p.id, [v]);
+                    }}
+                    className="w-full rounded-lg border border-dashed border-teal-300 bg-teal-50/40 px-2 py-1.5 text-xs text-teal-800 disabled:border-gray-200 disabled:bg-gray-50 disabled:text-gray-400"
+                  >
+                    <option value="">{notIn.length ? `+ เพิ่มรายการตรวจ (${notIn.length})` : "ครบทุกรายการแล้ว"}</option>
+                    {groupsOf(notIn).map((g) => {
+                      const items = notIn.filter((i) => i.group === g);
+                      return (
+                        <optgroup key={g} label={g}>
+                          {items.length > 1 && <option value={`group:${g}`}>➕ ทั้งกลุ่ม {g} ({items.length})</option>}
+                          {items.map((i) => (
+                            <option key={i.key} value={i.key}>
+                              {i.key}
+                            </option>
+                          ))}
+                        </optgroup>
+                      );
+                    })}
+                  </select>
+                </div>
+              </div>
+            );
+          })}
+
+          {/* การ์ดสร้างแพ็กเกจใหม่ */}
+          {newPkg ? (
+            <div className="flex flex-col gap-2 rounded-lg border border-teal-300 bg-teal-50/40 p-3 text-xs">
+              <div className="font-semibold text-teal-800">สร้างแพ็กเกจใหม่</div>
+              <label className="flex flex-col gap-1">
+                รหัส
+                <input
+                  value={newPkg.code}
+                  onChange={(e) => setNewPkg({ ...newPkg, code: e.target.value })}
+                  className="rounded border border-gray-300 bg-white px-2 py-1 font-mono"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                ชื่อแพ็กเกจ
+                <input
+                  autoFocus
+                  value={newPkg.name}
+                  onChange={(e) => setNewPkg({ ...newPkg, name: e.target.value })}
+                  onKeyDown={(e) => e.key === "Enter" && createPackage()}
+                  placeholder="เช่น Package D — ตรวจสุขภาพก่อนเข้างาน"
+                  className="rounded border border-gray-300 bg-white px-2 py-1"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                เริ่มจาก
+                <select
+                  value={newPkg.copyFrom}
+                  onChange={(e) => setNewPkg({ ...newPkg, copyFrom: e.target.value })}
+                  className="rounded border border-gray-300 bg-white px-2 py-1"
+                >
+                  <option value="">แพ็กเกจว่าง (เลือกรายการเอง)</option>
+                  {draft.packageMeta.map((p) => (
+                    <option key={p.code} value={p.code}>
+                      คัดลอกรายการจาก {p.name} ({(draft.packages[p.code] ?? []).length})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="mt-1 flex gap-2">
+                <button
+                  onClick={createPackage}
+                  className="rounded-lg bg-teal-700 px-3 py-1.5 font-medium text-white hover:bg-teal-800"
+                >
+                  ＋ สร้าง
+                </button>
+                <button onClick={() => setNewPkg(null)} className="rounded-lg px-3 py-1.5 text-gray-500 hover:bg-gray-100">
+                  ยกเลิก
+                </button>
               </div>
             </div>
-          ))}
+          ) : (
+            <button
+              onClick={() => setNewPkg({ code: suggestPkgCode(draft), name: "", copyFrom: "" })}
+              className="flex min-h-40 items-center justify-center rounded-lg border-2 border-dashed border-gray-200 text-sm text-gray-400 hover:border-teal-300 hover:bg-teal-50/40 hover:text-teal-700"
+            >
+              ＋ สร้างแพ็กเกจใหม่
+            </button>
+          )}
         </div>
       </section>
 
@@ -459,9 +640,9 @@ export default function MappingPage() {
             onChange={(e) => setPreviewPkg(e.target.value)}
             className="rounded-lg border border-gray-300 px-2 py-1 text-xs"
           >
-            {getAllPackages().map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.short}
+            {draft.packageMeta.map((p) => (
+              <option key={p.code} value={p.code}>
+                {p.name}
               </option>
             ))}
           </select>

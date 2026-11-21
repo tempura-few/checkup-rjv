@@ -1,0 +1,59 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import type { MisQueueRow } from "./mis/types";
+
+// อ่านคิววันนี้จาก MIS แบบสด — ถามซ้ำทุก 30 วินาทีและทุกครั้งที่กลับมาที่แท็บ
+// (server cache 30 วินาที → เปิดกี่จอก็ยิง DB รพ. ไม่เกินรอบละครั้ง)
+export const MIS_POLL_MS = 30_000;
+
+export type MisQueueState = {
+  rows: MisQueueRow[];
+  source: string;
+  loading: boolean;
+  error: string | null;
+  fetchedAt: Date | null;
+  refresh: () => void;
+};
+
+export function useMisQueue(): MisQueueState {
+  const [rows, setRows] = useState<MisQueueRow[]>([]);
+  const [source, setSource] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [fetchedAt, setFetchedAt] = useState<Date | null>(null);
+
+  const load = useCallback(async (fresh: boolean) => {
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/mis/queue${fresh ? "?fresh=1" : ""}`, { cache: "no-store" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error ?? `MIS ตอบกลับ ${res.status}`);
+      setRows(body.rows);
+      setSource(body.source);
+      setError(null);
+      setFetchedAt(new Date());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "เชื่อมต่อ MIS ไม่ได้");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState === "visible") void load(false);
+    };
+    const first = setTimeout(tick, 0);
+    const h = setInterval(tick, MIS_POLL_MS);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearTimeout(first);
+      clearInterval(h);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [load]);
+
+  const refresh = useCallback(() => void load(true), [load]);
+  return { rows, source, loading, error, fetchedAt, refresh };
+}

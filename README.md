@@ -17,13 +17,13 @@ npm run dev
 ### ฝั่งเจ้าหน้าที่ (มี sidebar)
 
 > **หมายเหตุ flow:** การลงทะเบียน HN + TXN เกิดที่**ฝั่ง รพ. (MIS)** ตั้งแต่คนไข้เช็คอิน —
-> ระบบเราไม่มีหน้าลงทะเบียน คิวทั้งหมดเข้าทาง **sync จาก MIS** เท่านั้น (ปุ่ม Sync บน Dashboard)
+> ระบบเราไม่มีหน้าลงทะเบียน คิววันนี้**อ่านสดจาก MIS** (อ่านอย่างเดียว) — ดูหัวข้อ "เชื่อม MIS"
 
 | หน้า | URL | ทำอะไร |
 |---|---|---|
-| Dashboard | `/` | ภาพรวม + ปุ่ม **Sync คิวจาก MIS** · รายวันนี้, รอดำเนินการ, แยกตาม Package, สถานะทุกขั้นตอน |
-| ตั้งค่า Mapping MIS | `/mapping` | **โครงสร้างการดึงค่าจาก MIS**: วิธีเชื่อม (MySQL/API/ไฟล์), mapping รายการตรวจ→table/column, เกณฑ์ปกติ, โครงสร้าง package, preview query + preview ผลลัพธ์ — sync ใช้ config นี้ทาบลงบนผลดิบ |
-| Process | `/process` | คิวงาน: รับคิวจาก MIS (sync) → ดึงผลตรวจ → Summary → Checklist e-doc (เจ้าหน้าที่) → **แพทย์รีวิวผล** → ออก PDF |
+| Dashboard | `/` | ภาพรวม + **สถานะคิววันนี้ใน MIS (สด)** · รายวันนี้, รอดำเนินการ, แยกตาม Package, สถานะทุกขั้นตอน |
+| ตั้งค่า Mapping MIS | `/mapping` | **โครงสร้างการดึงค่าจาก MIS**: วิธีเชื่อม (MySQL/API/ไฟล์), mapping รายการตรวจ→table/column, เกณฑ์ปกติ, โครงสร้าง package, preview query + preview ผลลัพธ์ — ตอนเริ่มใบประเมินใช้ config นี้ทาบลงบนผลดิบ |
+| คิวงาน | `/process` | ตารางแท็บตามขั้น (รอ Checklist / รอแพทย์ / รอออก PDF / รอผล MIS / เสร็จแล้ว) · ค้นหา, กรองบริษัท/แพ็กเกจ/วันที่, ทำเป็นชุด · คิวก่อนเริ่มใบประเมินอ่านสดจาก MIS |
 | แพทย์รีวิวผล | `/review/[id]` | หมอ**login ด้วยบัญชีตัวเอง**แล้วเปิดดูค่าผลจริงทีละรายการ, ติกรับทราบรายการผิดปกติครบ, ใส่ความเห็น (พิมพ์ลงรายงาน), ลายเซ็นดึงจาก Master Data อัตโนมัติ — **ครบก่อนจึงออกรายงานได้** (ไม่ login = อ่านอย่างเดียว) |
 | Login แพทย์ | `/login` | เข้าด้วย username/password จาก Master Data แท็บแพทย์ (ทดลอง: `sakda` / `1234`) → เข้าแล้วไปหน้า "งานของฉัน" |
 | งานของฉัน (แพทย์) | `/mywork` | แพทย์เห็น**เฉพาะ** (1) คิวที่รอตนตรวจทาน (2) ผลที่ตนเคยอนุมัติ — หน้า Process/รายงานรายบุคคลก็ถูกกรองตามตัวตนที่ login และเมนูฝั่ง staff (Dashboard/Master/Mapping/บริษัท) ถูกซ่อน |
@@ -41,7 +41,7 @@ npm run dev
    คู่ (date, TXN, HN) คือ key ของหนึ่งรอบการตรวจ
 2. รายการตรวจจัดกลุ่มเป็น 3 Package: A เบื้องต้น / B มาตรฐาน / C ผู้บริหาร
    (กลุ่ม lab: CBC, FBS, HbA1c, Lipid, LFT, Renal, UA, Urine, CXR, US Abdomen)
-3. Process: `รับคิวจาก MIS (sync) → ดึงผลตรวจ → สร้าง Summary → Checklist e-doc
+3. Process: `คิวสดจาก MIS → เริ่มใบประเมิน (ดึงผลมาเก็บ) → Checklist e-doc
    (เจ้าหน้าที่ checkbox + e-sign) → แพทย์รีวิวผลค่าจริง + e-sign (/review) → ออกรายงาน PDF`
    — รายงานจะมี watermark DRAFT
    จนกว่าหมอจะเซ็น; ลายเซ็นเป็นภาพวาดบน canvas (เซฟเป็น PNG ฝังในรายงาน)
@@ -55,22 +55,65 @@ npm run dev
 9. ข้อมูล state เก็บใน localStorage (`checkup_txns_v1`) — refresh แล้วไม่หาย
    (รวมถึง checkbox/e-sign ที่ทำไว้) ลบ key นี้เพื่อ reset ข้อมูลสมมติ
 
-## การ sync ข้อมูลจาก intranet (MIS ใน LAN)
+## เชื่อม MIS (อ่านสด · อ่านอย่างเดียว · ใน LAN ของ รพ.)
 
-ระบบจริงจะดึงข้อมูลจาก **MIS บน intranet ของโรงพยาบาล** ไม่ใช่กรอกเข้าเว็บตรง ๆ —
-prototype นี้จำลองจุดต่อไว้แล้ว:
+ระบบติดตั้งใน LAN ของโรงพยาบาลและ**อ่าน MIS ตรงผ่าน DB view แบบอ่านอย่างเดียว** —
+ไม่ sync เก็บทุกอย่าง จะดึงผลมาเก็บในระบบเราก็ต่อเมื่อเจ้าหน้าที่ **เริ่มใบประเมิน** เท่านั้น
 
-- `GET /api/mis` = **mock MIS บน intranet** คืนคิว TXN + ผลแลป (format จำลองฝั่ง MIS,
-  snake_case: `txn_seq`, `hn`, `package_code`, `lab_items` และที่อยู่จำลองใน LAN)
-- Dashboard มีการ์ด **"⟳ Sync ข้อมูลจาก MIS (intranet)"** กดแล้วดึงข้อมูลใหม่เข้าระบบ
-  (รายการที่มีอยู่แล้วจะข้าม — sync ซ้ำกี่ครั้งไม่เขียวซ้ำ), รายการที่ได้มาเริ่มที่สถานะ
-  "ดึงข้อมูลจาก MIS" ทันที เพราะคิว+ผลมาพร้อมกัน
-- ตอนทำจริง เลือกวิธีเดียวจากนี้แล้วแทนที่ `/api/mis`:
-  1. **Pull ทาง API** — server ตั้ง cron ยิงไปที่ MIS ใน LAN (เช่น `http://10.0.20.15/mis/api/txns`) ทุก N นาที
-  2. **Push/Webhook** — MIS ส่งมาที่ `POST /api/mis` เมื่อผลออก
-  3. **Query DB ตรง** — อ่านจาก read-only replica ของ MIS (ระวังสิทธิ์/ปลอดภัย)
-  4. **ไฟล์ export** — MIS ทิ้งไฟล์ (CSV/JSON + ภาพ EKG) ใน shared folder/SFTP แล้วระบบมาอ่าน
-- ข้อควรคิดตอน deploy: เว็บต้องอยู่ในวง LAN เดียวกัน (หรือ VPN) ถึงคุยกับ MIS ได้
+| ขั้น | ข้อมูลมาจาก |
+|---|---|
+| คิววันนี้ (รอผล / ผลครบรอเริ่ม) | **MIS สด** — `GET /api/mis/queue` (cache ฝั่ง server 30 วิ, หน้าเว็บถามซ้ำทุก 30 วิ) |
+| กด "เริ่มใบประเมิน" | ดึงผลชุดเต็ม `GET /api/mis/results?vn=` → เก็บเป็น **snapshot** + hash + เวลา |
+| Checklist → แพทย์รีวิว | ใช้ snapshot ในระบบเรา |
+| **ก่อนแพทย์เซ็น** (เปิดหน้า + ตอนกดเซ็น) | เทียบ hash กับ MIS อีกรอบ — ถ้าค่าเปลี่ยน **บล็อกการเซ็น** แสดงค่าที่ต่าง ให้กด "ใช้ค่าล่าสุดจาก MIS" แล้วรับทราบใหม่ |
+| ออกรายงานแล้ว / ย้อนหลัง | ข้อมูลในระบบเราเท่านั้น ไม่ query MIS |
+
+ถ้า MIS ล่ม: คิวที่ยังไม่เริ่มจะไม่แสดง (มีแถบเตือน) แต่งานที่เริ่มใบประเมินแล้วทำต่อได้ปกติ;
+หน้าแพทย์จะเตือนว่าเทียบค่าไม่ได้แต่ยังอนุมัติได้
+
+### ตั้งค่า (`.env`)
+
+```bash
+MIS_SOURCE=mysql          # ไม่ตั้ง = ใช้ MIS จำลอง (lib/mis/mock.ts)
+MIS_DB_HOST=10.0.20.15    # read replica ของ MIS
+MIS_DB_PORT=3306
+MIS_DB_NAME=mis_hosp
+MIS_DB_USER=report_ro
+MIS_DB_PASS=...
+```
+
+### สิ่งที่ขอจาก IT ของ รพ.: view 2 ตัว + user ที่ SELECT ได้แค่ view เหล่านี้
+
+```sql
+-- คิวตรวจสุขภาพ (ไม่มีค่าผลแลป) — ปรับ FROM/JOIN ตาม schema จริงของ MIS
+CREATE VIEW v_checkup_queue AS
+SELECT v.vn, v.visit_date, v.queue_no AS txn_seq, v.hn,
+       CONCAT(p.fname, ' ', p.lname) AS patient_name,
+       v.pkg_code AS package_code, v.company_code,
+       (/* ผลครบตามแพ็กเกจ */ ...) AS result_ready,   -- 0/1
+       (/* จำนวนกลุ่มที่ผลออกแล้ว */ ...) AS result_count,
+       GREATEST(v.updated_at, /* ผลล่าสุด */ ...) AS updated_at
+FROM visit v JOIN patient p ON p.hn = v.hn
+WHERE v.clinic_code = 'CHKUP';
+
+-- ผลแลปราย item
+CREATE VIEW v_checkup_result AS
+SELECT l.vn, g.group_name, l.item_name, l.result_value, l.unit, l.ref_range
+FROM lab_result l JOIN lab_group g ON g.code = l.group_code;
+
+CREATE USER 'report_ro'@'<ip เครื่องระบบรายงาน>' IDENTIFIED BY '...';
+GRANT SELECT ON mis_hosp.v_checkup_queue  TO 'report_ro'@'<ip>';
+GRANT SELECT ON mis_hosp.v_checkup_result TO 'report_ro'@'<ip>';
+```
+
+### ทดสอบด้วย MIS จำลอง
+
+MIS จำลองมีคิววันนี้ 14 ราย: TXN 1–10 ผลครบ, TXN 11–14 ผลทยอยครบทีละรายทุก 2 นาที
+จำลองว่า LIS แก้ค่าหลังเราดึงไป (dev + ADMIN เท่านั้น) เพื่อดูการบล็อกก่อนแพทย์เซ็น:
+
+```js
+fetch("/api/mis/mock-amend", { method: "POST", body: JSON.stringify({ vn: "VN20261122003" }) })
+```
 
 ## คำถามเปิด (ยังไม่มีคำตอบในโน้ต)
 
@@ -84,12 +127,14 @@ prototype นี้จำลองจุดต่อไว้แล้ว:
 
 ```
 lib/data.ts         types + mock data + ตัวสร้างผลตรวจสมมติ + EKG path + mockSignature
-lib/store.tsx       React context: ลงทะเบียน/advance/เช็ค checkbox/บันทึก e-sign (localStorage)
+lib/store.tsx       React context: เริ่มใบประเมิน (snapshot)/advance/checkbox/e-sign (localStorage)
+lib/mis/            ตัวอ่าน MIS ฝั่ง server: mock + MySQL view, cache, hash
+lib/useMisQueue.ts  hook อ่านคิวสดจาก MIS (ทุก 30 วิ)
 components/
   Nav.tsx           sidebar (ฝั่งเจ้าหน้าที่)
   SignPad.tsx       กระดาษลายเซ็น e-sign (canvas เขียนด้วยเมาส์/นิ้ว → PNG)
   ReportSheet.tsx   ตัวรายงานผลตรวจ แสดง e-sign แพทย์
 app/(admin)/        หน้าเจ้าหน้าที่ (มี sidebar)
-app/api/mis/        mock MIS@intranet — จุดต่อ sync ข้อมูลจริงจาก LAN (ดูหัวข้อ sync)
+app/api/mis/        queue + results (อ่านสด ต้อง login) · mock-amend (dev)
 docs/screens/       ภาพหน้าจอของแต่ละหน้า
 ```

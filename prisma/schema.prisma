@@ -38,12 +38,6 @@ enum SignWho {
   doctor
 }
 
-enum QueueStatus {
-  pending
-  processed
-  quarantined
-}
-
 // ---------- ผู้ใช้ระบบ (staff/แพทย์/admin) ----------
 model User {
   id           String   @id @default(uuid())
@@ -194,18 +188,6 @@ model EkgImage {
   mimeType  String?
   hash      String   // sha-256 ของ dataUrl — กันปลอมแปลง/ตรวจซ้ำ
   createdAt DateTime @default(now())
-}
-
-// ---------- คิวข้อมูลขาเข้าจาก sender ----------
-model InboxQueue {
-  id          String      @id @default(uuid())
-  sourceId    String      @unique // id จาก sender — idempotency
-  hospital    String?
-  payload     Json
-  status      QueueStatus @default(pending)
-  reason      String?
-  receivedAt  DateTime    @default(now())
-  processedAt DateTime?
 }
 
 // ---------- Audit log (append-only) ----------

@@ -10,7 +10,24 @@ import {
   packageOf,
   companyOf,
 } from "@/lib/data";
-import { useCheckup } from "@/lib/store";
+import { fetchMisResults, useCheckup } from "@/lib/store";
+import type { MisResults } from "@/lib/mis/types";
+
+// ผลการเทียบ snapshot ของเรากับค่าใน MIS ตอนนี้ (ก่อนแพทย์เซ็น)
+type Verify =
+  | { state: "same"; at: string }
+  | { state: "changed"; live: MisResults; diffs: { item: string; ours: string; mis: string }[] }
+  | { state: "error"; msg: string };
+
+function diffResults(ours: { item: string; value: string }[], live: MisResults) {
+  const a = new Map(ours.map((r) => [r.item, r.value]));
+  const b = new Map(live.items.map((r) => [r.item, r.value]));
+  const out: { item: string; ours: string; mis: string }[] = [];
+  for (const k of new Set([...a.keys(), ...b.keys()])) {
+    if (a.get(k) !== b.get(k)) out.push({ item: k, ours: a.get(k) ?? "—", mis: b.get(k) ?? "(ไม่มีใน MIS)" });
+  }
+  return out;
+}
 import StepBadge, { FlagTag } from "@/components/StepBadge";
 import SignPad from "@/components/SignPad";
 
@@ -24,7 +41,7 @@ export default function ReviewPage() {
 
 function ReviewInner() {
   const params = useParams<{ id: string }>();
-  const { txns, approveReview } = useCheckup();
+  const { txns, approveReview, refreshSnapshot } = useCheckup();
   const t = txns.find((x) => x.id === params.id);
 
   const [acks, setAcks] = useState<Record<string, boolean>>(t?.review?.acks ?? {});
@@ -42,6 +59,34 @@ function ReviewInner() {
     }
   }, [sessionDoc]);
   const [done, setDone] = useState(false);
+
+  // เทียบค่ากับ MIS ทุกครั้งที่เปิดหน้า / หลังรีเฟรช snapshot (เฉพาะคิวที่ดึงมาจาก MIS จริง)
+  const [verify, setVerify] = useState<{ key: string; v: Verify } | null>(null);
+  const verifyKey = t?.vn && t.step === "checklist" ? `${t.vn}:${t.snapshotHash}` : null;
+  async function checkMis(): Promise<Verify | null> {
+    if (!t?.vn || !verifyKey) return null;
+    let v: Verify;
+    try {
+      const live = await fetchMisResults(t.vn);
+      v =
+        live.hash === t.snapshotHash
+          ? { state: "same", at: live.fetchedAt }
+          : { state: "changed", live, diffs: diffResults(t.results, live) };
+    } catch (e) {
+      v = { state: "error", msg: e instanceof Error ? e.message : String(e) };
+    }
+    setVerify({ key: verifyKey, v });
+    return v;
+  }
+  useEffect(() => {
+    if (!verifyKey) return;
+    const h = setTimeout(() => void checkMis(), 0);
+    return () => clearTimeout(h);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- ตรวจใหม่เมื่อ snapshot เปลี่ยนเท่านั้น
+  }, [verifyKey]);
+  const v = verify && verify.key === verifyKey ? verify.v : null;
+  const verifying = !!verifyKey && !v;
+  const misChanged = v?.state === "changed";
 
   const doctor = sessionDoc ?? "";
 
@@ -65,10 +110,19 @@ function ReviewInner() {
     .sort((a, b) => abn(b) - abn(a) || (a.date === b.date ? a.txn - b.txn : a.date < b.date ? -1 : 1));
   const nextCase = queue[0];
 
-  function approve() {
-    if (!t || !signUrl || !acksDone || !sessionDoc) return;
+  async function approve() {
+    if (!t || !signUrl || !acksDone || !sessionDoc || misChanged) return;
+    // เทียบกับ MIS อีกรอบตอนกดเซ็น — กันกรณี LIS แก้ค่าระหว่างที่แพทย์กำลังอ่าน
+    const latest = await checkMis();
+    if (latest?.state === "changed") return;
     approveReview(t.id, { acks, note }, sessionDoc, signUrl);
     setDone(true);
+  }
+
+  function useLatest() {
+    if (!t || v?.state !== "changed") return;
+    refreshSnapshot(t.id, v.live);
+    setAcks({}); // ค่าเปลี่ยน → ต้องรับทราบรายการผิดปกติใหม่
   }
 
   function logout() {
@@ -120,6 +174,54 @@ function ReviewInner() {
       {done && (
         <div className="no-print mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
           ✓ อนุมัติแล้ว — รายงานปลดล็อกพร้อมออก PDF ฉบับสมบูรณ์
+        </div>
+      )}
+      {verifying && (
+        <div className="no-print mb-4 rounded-lg border border-gray-200 bg-gray-50 px-4 py-2 text-xs text-gray-500">
+          ⟳ กำลังเทียบค่ากับ MIS…
+        </div>
+      )}
+      {v?.state === "same" && (
+        <div className="no-print mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs text-emerald-800">
+          ✓ ค่าตรงกับ MIS ณ {new Date(v.at).toLocaleTimeString("th-TH")} · ดึงมาเก็บเมื่อ{" "}
+          {t.snapshotAt ? new Date(t.snapshotAt).toLocaleString("th-TH") : "—"}
+        </div>
+      )}
+      {v?.state === "error" && (
+        <div className="no-print mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800">
+          ⚠️ เทียบค่ากับ MIS ไม่ได้ ({v.msg}) — อนุมัติได้ แต่ค่าที่เห็นอาจไม่ใช่ค่าล่าสุดใน MIS{" "}
+          <button onClick={() => void checkMis()} className="underline">
+            ลองใหม่
+          </button>
+        </div>
+      )}
+      {v?.state === "changed" && (
+        <div className="no-print mb-4 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800">
+          <div className="font-semibold">⛔ ค่าใน MIS เปลี่ยนหลังจากดึงมาทำใบประเมิน — ยังอนุมัติไม่ได้</div>
+          <table className="mt-2 text-xs">
+            <thead className="text-red-600">
+              <tr>
+                <th className="pr-6 text-left font-medium">รายการ</th>
+                <th className="pr-6 text-left font-medium">ค่าที่เราเก็บไว้</th>
+                <th className="text-left font-medium">ค่าใน MIS ตอนนี้</th>
+              </tr>
+            </thead>
+            <tbody>
+              {v.diffs.map((d) => (
+                <tr key={d.item}>
+                  <td className="pr-6">{d.item}</td>
+                  <td className="pr-6 font-mono line-through opacity-70">{d.ours}</td>
+                  <td className="font-mono font-semibold">{d.mis}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <button
+            onClick={useLatest}
+            className="mt-3 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
+          >
+            ⟳ ใช้ค่าล่าสุดจาก MIS (ต้องรับทราบรายการผิดปกติใหม่)
+          </button>
         </div>
       )}
       {canApprove && !sessionDoc && (
@@ -291,8 +393,8 @@ function ReviewInner() {
               </div>
             ) : (
               <button
-                onClick={approve}
-                disabled={!acksDone || !signUrl || !sessionDoc}
+                onClick={() => void approve()}
+                disabled={!acksDone || !signUrl || !sessionDoc || misChanged || verifying}
                 className="rounded-lg bg-violet-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-violet-800 disabled:bg-gray-300"
               >
                 ✓ อนุมัติผลตรวจ (e-sign)
@@ -300,7 +402,7 @@ function ReviewInner() {
             )}
             {!approved && (
               <div className="mt-1 text-[11px] text-gray-400">
-                ปุ่มจะปลดล็อกเมื่อรับทราบครบ + มีลายเซ็น
+                ปุ่มจะปลดล็อกเมื่อรับทราบครบ + มีลายเซ็น + ค่าตรงกับ MIS
               </div>
             )}
           </div>

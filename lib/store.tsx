@@ -22,13 +22,18 @@ import {
   type Transaction,
 } from "./data";
 import { DEFAULT_UNITS, applyMapping, defaultMapping, type MappingConfig } from "./mapping";
+import type { MisQueueRow, MisResults } from "./mis/types";
 
 const LS_KEY = "checkup_txns_v1";
 const LS_MAP_KEY = "checkup_mapping_v1";
-// sync จาก MIS อัตโนมัติทุก N ms (ปุ่ม Sync บน Dashboard ยังใช้สั่งทันทีได้)
-export const AUTO_SYNC_MS = 2 * 60 * 1000;
 
-export type MisSyncResult = { imported: number; ids: string[]; at: string };
+// ดึงผลจาก MIS แบบสด (อ่านอย่างเดียว) — ใช้ทั้งตอนเริ่มใบประเมินและตอนเทียบก่อนแพทย์เซ็น
+export async function fetchMisResults(vn: string): Promise<MisResults> {
+  const res = await fetch(`/api/mis/results?vn=${encodeURIComponent(vn)}`, { cache: "no-store" });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error ?? `MIS ตอบกลับ ${res.status}`);
+  return body as MisResults;
+}
 
 type Ctx = {
   txns: Transaction[];
@@ -39,8 +44,10 @@ type Ctx = {
   toggleCheck: (id: string, key: string) => void;
   saveSign: (id: string, who: "staff" | "doctor", dataUrl: string, name?: string) => void;
   saveEkg: (id: string, dataUrl: string | null) => void;
-  syncFromMis: () => Promise<MisSyncResult>;
-  lastSync: MisSyncResult | null;
+  // เริ่มใบประเมิน = ดึงผลจาก MIS มาเก็บ (snapshot) ครั้งแรก — คืน id ของคิวในระบบเรา
+  startAssessment: (row: MisQueueRow) => Promise<string>;
+  // แทน snapshot ด้วยค่าล่าสุดจาก MIS (เมื่อ MIS แก้ค่าก่อนแพทย์เซ็น) — ล้างการรับทราบของแพทย์
+  refreshSnapshot: (id: string, live: MisResults) => void;
   config: MappingConfig;
   setConfig: (c: MappingConfig) => void;
   masterTick: number; // เปลี่ยนทุกครั้งที่ master ถูก merge — กันหน้าอื่นแสดงค่าเก่า
@@ -69,7 +76,6 @@ export function CheckupProvider({ children }: { children: ReactNode }) {
     []
   );
   const [ready, setReady] = useState(false);
-  const [lastSync, setLastSync] = useState<MisSyncResult | null>(null);
   const [config, setConfigState] = useState<MappingConfig>(() => defaultMapping());
 
   useEffect(() => {
@@ -210,64 +216,53 @@ export function CheckupProvider({ children }: { children: ReactNode }) {
     txnsRef.current = txns;
   }, [txns]);
 
-  const syncFromMis = useCallback(async (): Promise<MisSyncResult> => {
-    const res = await fetch("/api/mis");
-    const data = (await res.json()) as {
-      transactions: {
-        tx_date: string;
-        txn_seq: number;
-        hn: string;
-        package_code: string;
-        lab_items?: Transaction["results"];
-      }[];
-    };
-    const existing = new Set(txnsRef.current.map((t) => t.id));
-    const incoming: Transaction[] = [];
-    for (const m of data.transactions) {
-      const id = txnId(m.tx_date, m.txn_seq, m.hn);
-      if (existing.has(id)) continue; // sync ซ้ำ — ข้ามรายการที่มีอยู่แล้ว
-      const c = CUSTOMERS.find((x) => x.hn === m.hn);
-      incoming.push(autoAdvance({
+  const startAssessment = useCallback(
+    async (row: MisQueueRow): Promise<string> => {
+      const id = txnId(row.date, row.txn, row.hn);
+      if (txnsRef.current.some((t) => t.id === id)) return id; // เริ่มไปแล้ว — ใช้ snapshot เดิม
+      const live = await fetchMisResults(row.vn);
+      const c = CUSTOMERS.find((x) => x.hn === row.hn);
+      const companyId = row.companyId ?? c?.companyId;
+      const txn: Transaction = {
         id,
-        date: m.tx_date,
-        txn: m.txn_seq,
-        hn: m.hn,
-        packageId: m.package_code,
-        customerType: c?.companyId ? "บริษัท" : "บุคคล",
-        companyId: c?.companyId,
-        // ลงทะเบียนเกิดที่ฝั่ง รพ. — คิวที่ sync เข้ามาจึงเริ่มที่ขั้นแรกของ pipeline เรา
-        step: "registered",
-        // นำโครงสร้าง mapping ที่ตั้งค่าไว้มาทาบลงบนผลดิบจาก MIS
-        results: applyMapping(m.lab_items ?? [], config),
-      }));
-    }
-    if (incoming.length) {
-      setTxns((prev) => {
-        const ids = new Set(incoming.map((i) => i.id));
-        return [...incoming, ...prev.filter((p) => !ids.has(p.id))];
-      });
-    }
-    const result: MisSyncResult = {
-      imported: incoming.length,
-      ids: incoming.map((i) => i.id),
-      at: new Date().toLocaleTimeString("th-TH"),
-    };
-    setLastSync(result);
-    return result;
-  }, [config]);
+        vn: row.vn,
+        date: row.date,
+        txn: row.txn,
+        hn: row.hn,
+        patientName: row.name,
+        packageId: row.packageCode,
+        customerType: companyId ? "บริษัท" : "บุคคล",
+        companyId,
+        step: "summarized",
+        // นำโครงสร้าง mapping มาทาบลงบนค่าดิบจาก MIS (คำนวณ flag ตามเกณฑ์ของเรา)
+        results: applyMapping(live.items, config),
+        snapshotHash: live.hash,
+        snapshotAt: live.fetchedAt,
+      };
+      setTxns((prev) => (prev.some((t) => t.id === id) ? prev : [txn, ...prev]));
+      return id;
+    },
+    [config, setTxns]
+  );
 
-  // sync อัตโนมัติ: ครั้งแรกเมื่อโหลดข้อมูลเสร็จ แล้วทุก AUTO_SYNC_MS
-  const syncRef = useRef(syncFromMis);
-  useEffect(() => {
-    syncRef.current = syncFromMis;
-  }, [syncFromMis]);
-  useEffect(() => {
-    if (!ready) return;
-    const run = () => syncRef.current().catch(() => {/* MIS ไม่ตอบ — รอรอบถัดไป */});
-    run();
-    const h = setInterval(run, AUTO_SYNC_MS);
-    return () => clearInterval(h);
-  }, [ready]);
+  const refreshSnapshot = useCallback(
+    (id: string, live: MisResults) => {
+      setTxns((prev) =>
+        prev.map((t) =>
+          t.id === id
+            ? {
+                ...t,
+                results: applyMapping(live.items, config),
+                snapshotHash: live.hash,
+                snapshotAt: live.fetchedAt,
+                review: undefined, // ค่าเปลี่ยน → แพทย์ต้องรับทราบใหม่
+              }
+            : t
+        )
+      );
+    },
+    [config, setTxns]
+  );
 
   // แพทย์รีวิวผลครบ + e-sign → อนุมัติ (ขั้น signed) จึงออกรายงานได้
   const approveReview = useCallback(
@@ -295,8 +290,8 @@ export function CheckupProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ txns, ready, advance, sign, issue, toggleCheck, saveSign, saveEkg, syncFromMis, lastSync, config, setConfig, masterTick, approveReview }),
-    [txns, ready, advance, sign, issue, toggleCheck, saveSign, saveEkg, syncFromMis, lastSync, config, setConfig, masterTick, approveReview]
+    () => ({ txns, ready, advance, sign, issue, toggleCheck, saveSign, saveEkg, startAssessment, refreshSnapshot, config, setConfig, masterTick, approveReview }),
+    [txns, ready, advance, sign, issue, toggleCheck, saveSign, saveEkg, startAssessment, refreshSnapshot, config, setConfig, masterTick, approveReview]
   );
 
   return <CheckupCtx.Provider value={value}>{children}</CheckupCtx.Provider>;

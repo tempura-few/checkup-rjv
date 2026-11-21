@@ -3,7 +3,9 @@
 import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AUTO_SYNC_MS, useCheckup } from "@/lib/store";
+import { useCheckup } from "@/lib/store";
+import { MIS_POLL_MS, useMisQueue } from "@/lib/useMisQueue";
+import type { MisQueueRow } from "@/lib/mis/types";
 import {
   DOCTOR_SESSION_KEY,
   companyOf,
@@ -18,15 +20,19 @@ import StepBadge from "@/components/StepBadge";
 // ============================================================
 // คิวงาน — ออกแบบให้รับ 300+ คิว/วัน
 // เริ่มจาก "งานที่รอฉันทำ" (แท็บตามขั้น) → กรองบริษัท/แพ็กเกจ/วันที่ → ทำเป็นชุด
+//
+// ที่มาของข้อมูล:
+//   • ก่อนเริ่มใบประเมิน (รอผล MIS / ผลครบรอเริ่ม) = อ่าน MIS สด ไม่เก็บอะไร
+//   • กด "เริ่มใบประเมิน" = ดึงผลมาเก็บ (snapshot) → ตั้งแต่นั้นใช้ข้อมูลในระบบเรา
 // ============================================================
 
 type TabKey = "mis" | "checklist" | "doctor" | "issue" | "done" | "all";
 
 const TABS: { key: TabKey; label: string; steps: Step[] | null; hint: string }[] = [
-  { key: "checklist", label: "รอ Checklist", steps: ["summarized"], hint: "เจ้าหน้าที่พิมพ์/เช็ค e-doc" },
+  { key: "checklist", label: "รอ Checklist", steps: ["pulled", "summarized"], hint: "ผลครบแล้ว — คลิกเพื่อเริ่มใบประเมิน (ดึงผลจาก MIS มาเก็บ)" },
   { key: "doctor", label: "รอแพทย์", steps: ["checklist"], hint: "แพทย์รีวิวผล + e-sign" },
   { key: "issue", label: "รอออก PDF", steps: ["signed"], hint: "เจ้าหน้าที่ออกรายงานฉบับสมบูรณ์" },
-  { key: "mis", label: "รอผล MIS", steps: ["registered", "pulled"], hint: "ระบบดึงผลให้อัตโนมัติ" },
+  { key: "mis", label: "รอผล MIS", steps: ["registered"], hint: "แสดงสดจาก MIS — ผลยังออกไม่ครบ" },
   { key: "done", label: "เสร็จแล้ว", steps: ["issued"], hint: "" },
   { key: "all", label: "ทั้งหมด", steps: null, hint: "" },
 ];
@@ -40,6 +46,27 @@ function hrefOf(t: Transaction): string {
 
 type SortKey = "txn" | "name" | "company" | "abn" | "wait";
 const PAGE_SIZE = 50;
+
+// คิวที่ยังอยู่แค่ใน MIS (ยังไม่เริ่มใบประเมิน) — แสดงในตารางได้แต่ยังไม่มีผลในระบบเรา
+function liveToTxn(r: MisQueueRow): Transaction {
+  return {
+    id: `${r.date.replaceAll("-", "")}-${String(r.txn).padStart(3, "0")}-${r.hn}`,
+    vn: r.vn,
+    date: r.date,
+    txn: r.txn,
+    hn: r.hn,
+    patientName: r.name,
+    packageId: r.packageCode,
+    customerType: r.companyId ? "บริษัท" : "บุคคล",
+    companyId: r.companyId,
+    step: r.resultsReady ? "pulled" : "registered",
+    stepAt: r.updatedAt,
+    results: [],
+  };
+}
+function nameOf(t: Transaction) {
+  return t.patientName ?? customerOf(t.hn)?.name ?? t.hn;
+}
 
 function abnormalCount(t: Transaction) {
   return t.results.filter((r) => r.flag === "abnormal").length;
@@ -69,7 +96,25 @@ export default function ProcessPage() {
 }
 
 function ProcessInner() {
-  const { txns, advance, lastSync } = useCheckup();
+  const { txns, advance, startAssessment } = useCheckup();
+  const live = useMisQueue();
+  const [starting, setStarting] = useState<Set<string>>(new Set());
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  // คิวสดจาก MIS ที่ยังไม่เริ่มใบประเมิน (ที่เริ่มแล้วใช้ snapshot ในระบบเราแทน)
+  const liveRows = useMemo(() => {
+    const ours = new Set(txns.map((t) => t.id));
+    const map = new Map<string, MisQueueRow>();
+    for (const r of live.rows) {
+      const t = liveToTxn(r);
+      if (!ours.has(t.id)) map.set(t.id, r);
+    }
+    return map;
+  }, [live.rows, txns]);
+  const allTxns = useMemo(
+    () => [...txns, ...[...liveRows.values()].map(liveToTxn)],
+    [txns, liveRows]
+  );
   const router = useRouter();
   const params = useSearchParams();
 
@@ -92,8 +137,8 @@ function ProcessInner() {
 
   // แพทย์ที่ login เห็นเฉพาะคิวรอตนรีวิว + ผลที่ตนเคยอนุมัติ
   const scoped = useMemo(
-    () => (sessionDoc ? txns.filter((t) => t.step === "checklist" || t.doctor === sessionDoc) : txns),
-    [txns, sessionDoc]
+    () => (sessionDoc ? allTxns.filter((t) => t.step === "checklist" || t.doctor === sessionDoc) : allTxns),
+    [allTxns, sessionDoc]
   );
 
   // ตัวกรอง (ยกเว้นแท็บ) — ใช้ทั้งนับเลขบนแท็บและกรองตาราง
@@ -104,8 +149,7 @@ function ProcessInner() {
       if (pkg !== "all" && t.packageId !== pkg) return false;
       if (date !== "all" && t.date !== date) return false;
       if (!needle) return true;
-      const c = customerOf(t.hn);
-      const hay = [t.hn, c?.name, String(t.txn), `#${String(t.txn).padStart(3, "0")}`, companyOf(t.companyId)?.name]
+      const hay = [t.hn, nameOf(t), String(t.txn), `#${String(t.txn).padStart(3, "0")}`, companyOf(t.companyId)?.name]
         .join(" ")
         .toLowerCase();
       return hay.includes(needle);
@@ -125,7 +169,7 @@ function ProcessInner() {
       a.date === b.date ? a.txn - b.txn : a.date < b.date ? -1 : 1;
     const cmp: Record<SortKey, (a: Transaction, b: Transaction) => number> = {
       txn: byTxn,
-      name: (a, b) => (customerOf(a.hn)?.name ?? "").localeCompare(customerOf(b.hn)?.name ?? "", "th"),
+      name: (a, b) => nameOf(a).localeCompare(nameOf(b), "th"),
       company: (a, b) => (companyOf(a.companyId)?.name ?? "").localeCompare(companyOf(b.companyId)?.name ?? "", "th"),
       abn: (a, b) => abnormalCount(a) - abnormalCount(b) || borderlineCount(a) - borderlineCount(b),
       // ไม่มีเวลา (ข้อมูลเก่า) = ถือว่ารอนานสุด
@@ -171,8 +215,37 @@ function ProcessInner() {
       return n;
     });
   }
-  function markPrinted() {
-    selectedRows.forEach((t) => advance(t.id));
+  // เริ่มใบประเมิน = ดึงผลจาก MIS มาเก็บ แล้วเปิด checklist
+  async function begin(row: MisQueueRow): Promise<string | null> {
+    const id = liveToTxn(row).id;
+    setStarting((s) => new Set(s).add(id));
+    try {
+      return await startAssessment(row);
+    } catch (e) {
+      setActionError(`ดึงผล ${row.hn} จาก MIS ไม่ได้: ${e instanceof Error ? e.message : e}`);
+      return null;
+    } finally {
+      setStarting((s) => {
+        const n = new Set(s);
+        n.delete(id);
+        return n;
+      });
+    }
+  }
+  async function openRow(t: Transaction) {
+    const row = liveRows.get(t.id);
+    if (!row) return router.push(hrefOf(t));
+    if (t.step === "registered") return; // ผลยังไม่ครบ — ยังเริ่มไม่ได้
+    const id = await begin(row);
+    if (id) router.push(`/checklist/${id}`);
+  }
+  async function markPrinted() {
+    setActionError(null);
+    for (const t of selectedRows) {
+      const row = liveRows.get(t.id);
+      const id = row ? await begin(row) : t.id;
+      if (id) advance(id);
+    }
     setSelected(new Set());
   }
   function sortBy(key: SortKey) {
@@ -199,9 +272,13 @@ function ProcessInner() {
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
           <h1 className="text-2xl font-bold">คิวงาน</h1>
-          <p className="mt-1 text-xs text-teal-700">
-            ⟳ ดึงคิวและผลจาก MIS อัตโนมัติทุก {AUTO_SYNC_MS / 60000} นาที + สร้าง Summary ให้ทันที
-            {lastSync && ` · ล่าสุด ${lastSync.at} (ใหม่ ${lastSync.imported} รายการ)`}
+          <p className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-gray-500">
+            <span className={`inline-block h-2 w-2 rounded-full ${live.error ? "bg-red-500" : "bg-emerald-500"}`} />
+            คิววันนี้อ่านสดจาก {live.source || "MIS"} (อ่านอย่างเดียว · ทุก {MIS_POLL_MS / 1000} วิ)
+            {live.fetchedAt && <span>· อัปเดต {live.fetchedAt.toLocaleTimeString("th-TH")}</span>}
+            <button onClick={live.refresh} disabled={live.loading} className="text-teal-700 underline disabled:opacity-50">
+              {live.loading ? "กำลังโหลด…" : "⟳ รีเฟรช"}
+            </button>
           </p>
         </div>
         {sessionDoc && (
@@ -210,6 +287,13 @@ function ProcessInner() {
           </span>
         )}
       </div>
+
+      {(live.error || actionError) && (
+        <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
+          {live.error && <div>⚠️ {live.error} — แสดงเฉพาะงานที่เริ่มใบประเมินแล้ว · ลองใหม่อัตโนมัติ</div>}
+          {actionError && <div>⚠️ {actionError}</div>}
+        </div>
+      )}
 
       {/* แท็บตามขั้น + จำนวน */}
       <div className="mt-4 flex gap-1 overflow-x-auto border-b border-gray-200">
@@ -356,17 +440,18 @@ function ProcessInner() {
           </thead>
           <tbody>
             {pageRows.map((t) => {
-              const c = customerOf(t.hn);
               const abn = abnormalCount(t);
               const bl = borderlineCount(t);
               const wait = waitMs(t, now);
               const late = wait != null && wait > 24 * 3600 * 1000 && t.step !== "issued";
               const isSel = selected.has(t.id);
+              const isLive = liveRows.has(t.id);
+              const busy = starting.has(t.id);
               return (
                 <tr
                   key={t.id}
-                  onClick={() => router.push(hrefOf(t))}
-                  className={`cursor-pointer border-b border-gray-100 last:border-0 hover:bg-teal-50/50 ${isSel ? "bg-teal-50" : ""}`}
+                  onClick={() => openRow(t)}
+                  className={`${isLive && t.step === "registered" ? "cursor-default" : "cursor-pointer"} border-b border-gray-100 last:border-0 hover:bg-teal-50/50 ${isSel ? "bg-teal-50" : ""}`}
                 >
                   {bulk && (
                     <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
@@ -384,9 +469,13 @@ function ProcessInner() {
                   </td>
                   <td className="px-3 py-2 font-mono text-xs whitespace-nowrap text-gray-500">{t.hn}</td>
                   <td className="px-3 py-2 font-medium whitespace-nowrap">
-                    <Link href={hrefOf(t)} onClick={(e) => e.stopPropagation()} className="hover:underline">
-                      {c?.name ?? t.hn}
-                    </Link>
+                    {isLive ? (
+                      <span>{nameOf(t)}</span>
+                    ) : (
+                      <Link href={hrefOf(t)} onClick={(e) => e.stopPropagation()} className="hover:underline">
+                        {nameOf(t)}
+                      </Link>
+                    )}
                   </td>
                   <td className="hidden max-w-[14rem] truncate px-3 py-2 text-xs whitespace-nowrap text-gray-600 lg:table-cell"
                     title={companyOf(t.companyId)?.name}>
@@ -398,6 +487,12 @@ function ProcessInner() {
                     </span>
                   </td>
                   <td className="px-3 py-2 whitespace-nowrap">
+                    {isLive && t.step === "registered" && (
+                      <span className="text-xs text-gray-400">ผลออก {liveRows.get(t.id)?.resultCount ?? 0} กลุ่ม</span>
+                    )}
+                    {isLive && t.step === "pulled" && (
+                      <span className="text-xs text-teal-700">{busy ? "กำลังดึงผล…" : "เริ่มใบประเมิน →"}</span>
+                    )}
                     {abn > 0 && (
                       <span className="rounded bg-red-100 px-1.5 py-0.5 text-xs font-semibold text-red-700">{abn} ผิดปกติ</span>
                     )}

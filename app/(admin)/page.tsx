@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
 import Link from "next/link";
 import { useCheckup } from "@/lib/store";
+import { useMisQueue } from "@/lib/useMisQueue";
 import {
   CUSTOMERS,
   getAllPackages,
@@ -16,17 +16,8 @@ import {
 import StepBadge from "@/components/StepBadge";
 
 export default function DashboardPage() {
-  const { txns, ready, syncFromMis, lastSync } = useCheckup();
-  const [syncing, setSyncing] = useState(false);
-
-  async function doSync() {
-    setSyncing(true);
-    try {
-      await syncFromMis();
-    } finally {
-      setSyncing(false);
-    }
-  }
+  const { txns, ready } = useCheckup();
+  const live = useMisQueue();
 
   const today = txns.filter((t) => t.date === TODAY);
   const pending = txns.filter((t) => t.step !== "issued");
@@ -55,28 +46,28 @@ export default function DashboardPage() {
         ภาพรวมวันที่ {TODAY} · ข้อมูลดึงจากคิวงานในระบบ (mock MIS)
       </p>
 
-      {/* Sync จาก MIS (intranet) */}
+      {/* สถานะ MIS (อ่านสด) */}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-5 py-3">
         <div className="text-sm">
-          <div className="font-semibold text-sky-900">⟳ Sync ข้อมูลจาก MIS (intranet)</div>
+          <div className="flex items-center gap-2 font-semibold text-sky-900">
+            <span className={`inline-block h-2 w-2 rounded-full ${live.error ? "bg-red-500" : "bg-emerald-500"}`} />
+            คิววันนี้ใน MIS (อ่านสด · อ่านอย่างเดียว)
+          </div>
           <div className="text-xs text-sky-700">
-            ต้นทาง: MIS@intranet (mock · จริงคือ endpoint/DB ใน LAN โรงพยาบาล)
-            {lastSync && (
-              <span className="ml-1 font-medium">
-                · ล่าสุด {lastSync.at}: นำเข้า {lastSync.imported} รายการ
-                {lastSync.ids.length > 0 &&
-                  ` (TXN #${lastSync.ids.map((i) => i.split("-")[1]).join(", #")})`}
-              </span>
-            )}
+            {live.error
+              ? `⚠️ ${live.error}`
+              : `${live.rows.length} คิว · ผลครบ ${live.rows.filter((r) => r.resultsReady).length} · รอผล ${
+                  live.rows.filter((r) => !r.resultsReady).length
+                }${live.fetchedAt ? ` · อัปเดต ${live.fetchedAt.toLocaleTimeString("th-TH")}` : ""}`}
+            <span className="ml-1 text-sky-600">— ดึงผลมาเก็บเมื่อเริ่มใบประเมินเท่านั้น</span>
           </div>
         </div>
-        <button
-          onClick={doSync}
-          disabled={syncing}
-          className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:bg-sky-300"
+        <Link
+          href="/process?tab=checklist"
+          className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700"
         >
-          {syncing ? "กำลัง sync…" : "Sync ตอนนี้"}
-        </button>
+          ไปคิวงาน →
+        </Link>
       </div>
 
       {/* Stat cards */}

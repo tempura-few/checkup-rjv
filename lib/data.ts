@@ -4,7 +4,7 @@
 // ============================================================
 
 export const TODAY = "2026-10-29";
-export const MIS_VERSION = "MIS v1.4.2 (mock sync)";
+export const MIS_VERSION = "MIS · อ่านสด (read-only)";
 export const DOCTOR_SESSION_KEY = "doctor_user"; // sessionStorage: ชื่อแพทย์ที่ login อยู่
 
 export type Step =
@@ -18,8 +18,8 @@ export type Step =
 export const STEPS: { key: Step; label: string }[] = [
   // การลงทะเบียนเกิดที่ฝั่ง รพ. (MIS) — ระบบเราได้รับคิวเข้ามาทาง sync เท่านั้น
   { key: "registered", label: "รอผลตรวจจาก MIS" },
-  { key: "pulled", label: "ดึงผลตรวจจาก MIS ครบแล้ว" },
-  { key: "summarized", label: "สร้าง Summary" },
+  { key: "pulled", label: "ผลครบ · รอเริ่มใบประเมิน" },
+  { key: "summarized", label: "ใบประเมิน (ดึงผลแล้ว)" },
   { key: "checklist", label: "พิมพ์ Checklist (e-doc)" },
   { key: "signed", label: "หมอเซ็นอนุมัติ" },
   { key: "issued", label: "ออกรายงาน PDF" },
@@ -76,6 +76,10 @@ export type Transaction = {
   companyId?: string;
   step: Step;
   stepAt?: string; // ISO เวลาที่เข้าขั้นปัจจุบัน — ใช้คำนวณ "รอมา" ในคิวงาน
+  vn?: string; // เลข visit ใน MIS — มีเฉพาะคิวที่เริ่มใบประเมินจาก MIS จริง (ข้อมูลตัวอย่างไม่มี)
+  patientName?: string; // ชื่อตามที่ MIS ส่งมาตอนดึง
+  snapshotHash?: string; // hash ของค่าดิบจาก MIS ตอนดึงมาเก็บ — เทียบก่อนแพทย์เซ็น
+  snapshotAt?: string; // ISO เวลาที่ดึงผลจาก MIS มาเก็บ
   doctor?: string;
   results: LabResult[];
   checks?: Record<string, boolean>; // e-doc: checkbox ต่อกลุ่มรายการตรวจ (+ "EKG")
