@@ -1,0 +1,462 @@
+"use client";
+
+import { Suspense, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { AUTO_SYNC_MS, useCheckup } from "@/lib/store";
+import {
+  DOCTOR_SESSION_KEY,
+  companyOf,
+  customerOf,
+  getAllCompanies,
+  packageOf,
+  type Step,
+  type Transaction,
+} from "@/lib/data";
+import StepBadge from "@/components/StepBadge";
+
+// ============================================================
+// คิวงาน — ออกแบบให้รับ 300+ คิว/วัน
+// เริ่มจาก "งานที่รอฉันทำ" (แท็บตามขั้น) → กรองบริษัท/แพ็กเกจ/วันที่ → ทำเป็นชุด
+// ============================================================
+
+type TabKey = "mis" | "checklist" | "doctor" | "issue" | "done" | "all";
+
+const TABS: { key: TabKey; label: string; steps: Step[] | null; hint: string }[] = [
+  { key: "checklist", label: "รอ Checklist", steps: ["summarized"], hint: "เจ้าหน้าที่พิมพ์/เช็ค e-doc" },
+  { key: "doctor", label: "รอแพทย์", steps: ["checklist"], hint: "แพทย์รีวิวผล + e-sign" },
+  { key: "issue", label: "รอออก PDF", steps: ["signed"], hint: "เจ้าหน้าที่ออกรายงานฉบับสมบูรณ์" },
+  { key: "mis", label: "รอผล MIS", steps: ["registered", "pulled"], hint: "ระบบดึงผลให้อัตโนมัติ" },
+  { key: "done", label: "เสร็จแล้ว", steps: ["issued"], hint: "" },
+  { key: "all", label: "ทั้งหมด", steps: null, hint: "" },
+];
+
+// คลิกแถว → เปิดหน้าของขั้นที่ต้องทำต่อ
+function hrefOf(t: Transaction): string {
+  if (t.step === "summarized") return `/checklist/${t.id}`;
+  if (t.step === "checklist") return `/review/${t.id}`;
+  return `/report/${t.id}`;
+}
+
+type SortKey = "txn" | "name" | "company" | "abn" | "wait";
+const PAGE_SIZE = 50;
+
+function abnormalCount(t: Transaction) {
+  return t.results.filter((r) => r.flag === "abnormal").length;
+}
+function borderlineCount(t: Transaction) {
+  return t.results.filter((r) => r.flag === "borderline").length;
+}
+function waitMs(t: Transaction, now: number): number | null {
+  return t.stepAt ? now - new Date(t.stepAt).getTime() : null;
+}
+function fmtWait(ms: number | null): string {
+  if (ms == null) return "—";
+  const m = Math.floor(ms / 60000);
+  if (m < 1) return "เพิ่งเข้า";
+  if (m < 60) return `${m} นาที`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h} ชม.`;
+  return `${Math.floor(h / 24)} วัน`;
+}
+
+export default function ProcessPage() {
+  return (
+    <Suspense fallback={<div className="text-gray-400">กำลังโหลด…</div>}>
+      <ProcessInner />
+    </Suspense>
+  );
+}
+
+function ProcessInner() {
+  const { txns, advance, lastSync } = useCheckup();
+  const router = useRouter();
+  const params = useSearchParams();
+
+  const [sessionDoc] = useState<string | null>(() => sessionStorage.getItem(DOCTOR_SESSION_KEY));
+  const defaultTab: TabKey = sessionDoc ? "doctor" : "checklist";
+  const tab = (TABS.find((x) => x.key === params.get("tab"))?.key ?? defaultTab) as TabKey;
+
+  const [q, setQ] = useState("");
+  const [company, setCompany] = useState("all");
+  const [pkg, setPkg] = useState("all");
+  const [date, setDate] = useState("all");
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 } | null>(null);
+  const [page, setPage] = useState(0);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const h = setInterval(() => setNow(Date.now()), 60000);
+    return () => clearInterval(h);
+  }, []);
+
+  // แพทย์ที่ login เห็นเฉพาะคิวรอตนรีวิว + ผลที่ตนเคยอนุมัติ
+  const scoped = useMemo(
+    () => (sessionDoc ? txns.filter((t) => t.step === "checklist" || t.doctor === sessionDoc) : txns),
+    [txns, sessionDoc]
+  );
+
+  // ตัวกรอง (ยกเว้นแท็บ) — ใช้ทั้งนับเลขบนแท็บและกรองตาราง
+  const filtered = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    return scoped.filter((t) => {
+      if (company !== "all" && (company === "none" ? t.companyId : t.companyId !== company)) return false;
+      if (pkg !== "all" && t.packageId !== pkg) return false;
+      if (date !== "all" && t.date !== date) return false;
+      if (!needle) return true;
+      const c = customerOf(t.hn);
+      const hay = [t.hn, c?.name, String(t.txn), `#${String(t.txn).padStart(3, "0")}`, companyOf(t.companyId)?.name]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(needle);
+    });
+  }, [scoped, q, company, pkg, date]);
+
+  const counts = useMemo(() => {
+    const out = {} as Record<TabKey, number>;
+    for (const tb of TABS) out[tb.key] = tb.steps ? filtered.filter((t) => tb.steps!.includes(t.step)).length : filtered.length;
+    return out;
+  }, [filtered]);
+
+  const tabDef = TABS.find((x) => x.key === tab)!;
+  const rows = useMemo(() => {
+    const list = tabDef.steps ? filtered.filter((t) => tabDef.steps!.includes(t.step)) : [...filtered];
+    const byTxn = (a: Transaction, b: Transaction) =>
+      a.date === b.date ? a.txn - b.txn : a.date < b.date ? -1 : 1;
+    const cmp: Record<SortKey, (a: Transaction, b: Transaction) => number> = {
+      txn: byTxn,
+      name: (a, b) => (customerOf(a.hn)?.name ?? "").localeCompare(customerOf(b.hn)?.name ?? "", "th"),
+      company: (a, b) => (companyOf(a.companyId)?.name ?? "").localeCompare(companyOf(b.companyId)?.name ?? "", "th"),
+      abn: (a, b) => abnormalCount(a) - abnormalCount(b) || borderlineCount(a) - borderlineCount(b),
+      // ไม่มีเวลา (ข้อมูลเก่า) = ถือว่ารอนานสุด
+      wait: (a, b) => (waitMs(a, now) ?? Infinity) - (waitMs(b, now) ?? Infinity),
+    };
+    if (sort) return list.sort((a, b) => cmp[sort.key](a, b) * sort.dir);
+    // ค่าเริ่มต้นตามลักษณะงาน: แพทย์ดูเคสผิดปกติมากก่อน · งานค้าง = มาก่อนทำก่อน · ประวัติ = ใหม่สุดก่อน
+    if (tab === "doctor") return list.sort((a, b) => cmp.abn(b, a) || byTxn(a, b));
+    if (tab === "done" || tab === "all") return list.sort((a, b) => byTxn(b, a));
+    return list.sort(byTxn);
+  }, [filtered, tabDef, sort, tab, now]);
+
+  const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const curPage = Math.min(page, pageCount - 1);
+  const pageRows = rows.slice(curPage * PAGE_SIZE, (curPage + 1) * PAGE_SIZE);
+
+  // เลือกทำเป็นชุดได้เฉพาะแท็บ "รอ Checklist"
+  const bulk = tab === "checklist" && !sessionDoc;
+  const selectedRows = rows.filter((t) => selected.has(t.id));
+  const pageAllSelected = pageRows.length > 0 && pageRows.every((t) => selected.has(t.id));
+
+  function resetView() {
+    setPage(0);
+    setSelected(new Set());
+  }
+  function goTab(k: TabKey) {
+    router.replace(`/process?tab=${k}`, { scroll: false });
+    setSort(null);
+    resetView();
+  }
+  function toggle(id: string) {
+    setSelected((prev) => {
+      const n = new Set(prev);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  }
+  function togglePage() {
+    setSelected((prev) => {
+      const n = new Set(prev);
+      pageRows.forEach((t) => (pageAllSelected ? n.delete(t.id) : n.add(t.id)));
+      return n;
+    });
+  }
+  function markPrinted() {
+    selectedRows.forEach((t) => advance(t.id));
+    setSelected(new Set());
+  }
+  function sortBy(key: SortKey) {
+    setSort((s) => (s?.key === key ? (s.dir === 1 ? { key, dir: -1 } : null) : { key, dir: 1 }));
+    setPage(0);
+  }
+
+  const dates = useMemo(() => [...new Set(scoped.map((t) => t.date))].sort().reverse(), [scoped]);
+  const pkgIds = useMemo(() => [...new Set(scoped.map((t) => t.packageId))].sort(), [scoped]);
+  const filterActive = q || company !== "all" || pkg !== "all" || date !== "all";
+
+  const th = "px-3 py-2 text-left text-xs font-semibold text-gray-500 whitespace-nowrap";
+  const sortTh = (k: SortKey, children: string, className = "") => (
+    <th key={k} className={`${th} ${className}`}>
+      <button onClick={() => sortBy(k)} className="inline-flex items-center gap-1 hover:text-gray-800">
+        {children}
+        <span className="text-[10px] text-gray-400">{sort?.key === k ? (sort.dir === 1 ? "▲" : "▼") : "↕"}</span>
+      </button>
+    </th>
+  );
+
+  return (
+    <div className="mx-auto max-w-7xl">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h1 className="text-2xl font-bold">คิวงาน</h1>
+          <p className="mt-1 text-xs text-teal-700">
+            ⟳ ดึงคิวและผลจาก MIS อัตโนมัติทุก {AUTO_SYNC_MS / 60000} นาที + สร้าง Summary ให้ทันที
+            {lastSync && ` · ล่าสุด ${lastSync.at} (ใหม่ ${lastSync.imported} รายการ)`}
+          </p>
+        </div>
+        {sessionDoc && (
+          <span className="rounded-lg border border-violet-200 bg-violet-50 px-3 py-1.5 text-xs text-violet-800">
+            🩺 {sessionDoc} — เห็นเฉพาะคิวที่รอคุณ + ผลที่คุณอนุมัติ
+          </span>
+        )}
+      </div>
+
+      {/* แท็บตามขั้น + จำนวน */}
+      <div className="mt-4 flex gap-1 overflow-x-auto border-b border-gray-200">
+        {TABS.map((tb) => {
+          const active = tb.key === tab;
+          const urgent = ["checklist", "doctor", "issue"].includes(tb.key) && counts[tb.key] > 0;
+          return (
+            <button
+              key={tb.key}
+              onClick={() => goTab(tb.key)}
+              className={`-mb-px flex shrink-0 items-center gap-2 border-b-2 px-3 py-2 text-sm whitespace-nowrap ${
+                active ? "border-teal-600 font-semibold text-teal-800" : "border-transparent text-gray-500 hover:text-gray-800"
+              }`}
+            >
+              {tb.label}
+              <span
+                className={`rounded-full px-2 py-0.5 text-xs tabular-nums ${
+                  active ? "bg-teal-600 text-white" : urgent ? "bg-amber-100 text-amber-800" : "bg-gray-100 text-gray-500"
+                }`}
+              >
+                {counts[tb.key]}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* ค้นหา + ตัวกรอง */}
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+        <input
+          value={q}
+          onChange={(e) => {
+            setQ(e.target.value);
+            resetView();
+          }}
+          placeholder="ค้นหา HN, ชื่อ, TXN, บริษัท…"
+          className="w-full rounded-lg border border-gray-300 bg-white px-3 py-1.5 sm:w-72"
+        />
+        <select
+          value={company}
+          onChange={(e) => {
+            setCompany(e.target.value);
+            resetView();
+          }}
+          className="rounded-lg border border-gray-300 bg-white px-2 py-1.5"
+        >
+          <option value="all">ทุกบริษัท</option>
+          <option value="none">บุคคล (ไม่มีบริษัท)</option>
+          {getAllCompanies().map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        <select
+          value={pkg}
+          onChange={(e) => {
+            setPkg(e.target.value);
+            resetView();
+          }}
+          className="rounded-lg border border-gray-300 bg-white px-2 py-1.5"
+        >
+          <option value="all">ทุก Package</option>
+          {pkgIds.map((id) => (
+            <option key={id} value={id}>
+              {packageOf(id)?.short ?? id}
+            </option>
+          ))}
+        </select>
+        <select
+          value={date}
+          onChange={(e) => {
+            setDate(e.target.value);
+            resetView();
+          }}
+          className="rounded-lg border border-gray-300 bg-white px-2 py-1.5"
+        >
+          <option value="all">ทุกวันที่</option>
+          {dates.map((d) => (
+            <option key={d} value={d}>
+              {d}
+            </option>
+          ))}
+        </select>
+        {filterActive && (
+          <button
+            onClick={() => {
+              setQ("");
+              setCompany("all");
+              setPkg("all");
+              setDate("all");
+              resetView();
+            }}
+            className="text-xs text-gray-500 underline hover:text-gray-800"
+          >
+            ล้างตัวกรอง
+          </button>
+        )}
+        {tabDef.hint && <span className="ml-auto text-xs text-gray-400">{tabDef.hint}</span>}
+      </div>
+
+      {/* แถบทำเป็นชุด */}
+      {bulk && selectedRows.length > 0 && (
+        <div className="sticky top-0 z-10 mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-teal-200 bg-teal-50 px-4 py-2 text-sm text-teal-900">
+          <span>
+            เลือก <b>{selectedRows.length}</b> รายการ
+          </span>
+          {selectedRows.length < rows.length && (
+            <button onClick={() => setSelected(new Set(rows.map((t) => t.id)))} className="text-xs underline">
+              เลือกทั้งหมด {rows.length} รายการที่ตรงตัวกรอง
+            </button>
+          )}
+          <button onClick={() => setSelected(new Set())} className="text-xs text-gray-500 underline">
+            ยกเลิกเลือก
+          </button>
+          <button
+            onClick={markPrinted}
+            className="ml-auto rounded-lg bg-teal-700 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-teal-800"
+          >
+            ✓ ทำเครื่องหมายพิมพ์ Checklist แล้ว ({selectedRows.length})
+          </button>
+        </div>
+      )}
+
+      {/* ตาราง */}
+      <div className="mt-3 overflow-x-auto rounded-xl border border-gray-200 bg-white">
+        <table className="w-full text-sm">
+          <thead className="border-b border-gray-200 bg-gray-50">
+            <tr>
+              {bulk && (
+                <th className="w-10 px-3 py-2">
+                  <input type="checkbox" aria-label="เลือกทั้งหน้า" checked={pageAllSelected} onChange={togglePage} />
+                </th>
+              )}
+              {sortTh("txn", "TXN")}
+              <th className={th}>HN</th>
+              {sortTh("name", "ชื่อ")}
+              {sortTh("company", "บริษัท", "hidden lg:table-cell")}
+              <th className={`${th} hidden md:table-cell`}>Pkg</th>
+              {sortTh("abn", "ผิดปกติ")}
+              <th className={th}>สถานะ</th>
+              {sortTh("wait", "รอมา", "hidden sm:table-cell")}
+            </tr>
+          </thead>
+          <tbody>
+            {pageRows.map((t) => {
+              const c = customerOf(t.hn);
+              const abn = abnormalCount(t);
+              const bl = borderlineCount(t);
+              const wait = waitMs(t, now);
+              const late = wait != null && wait > 24 * 3600 * 1000 && t.step !== "issued";
+              const isSel = selected.has(t.id);
+              return (
+                <tr
+                  key={t.id}
+                  onClick={() => router.push(hrefOf(t))}
+                  className={`cursor-pointer border-b border-gray-100 last:border-0 hover:bg-teal-50/50 ${isSel ? "bg-teal-50" : ""}`}
+                >
+                  {bulk && (
+                    <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        aria-label={`เลือก TXN ${t.txn}`}
+                        checked={isSel}
+                        onChange={() => toggle(t.id)}
+                      />
+                    </td>
+                  )}
+                  <td className="px-3 py-2 whitespace-nowrap">
+                    <span className="font-mono text-xs">#{String(t.txn).padStart(3, "0")}</span>
+                    <span className="ml-1.5 font-mono text-[11px] text-gray-400">{t.date.slice(5)}</span>
+                  </td>
+                  <td className="px-3 py-2 font-mono text-xs whitespace-nowrap text-gray-500">{t.hn}</td>
+                  <td className="px-3 py-2 font-medium whitespace-nowrap">
+                    <Link href={hrefOf(t)} onClick={(e) => e.stopPropagation()} className="hover:underline">
+                      {c?.name ?? t.hn}
+                    </Link>
+                  </td>
+                  <td className="hidden max-w-[14rem] truncate px-3 py-2 text-xs whitespace-nowrap text-gray-600 lg:table-cell"
+                    title={companyOf(t.companyId)?.name}>
+                    {companyOf(t.companyId)?.name ?? <span className="text-gray-400">บุคคล</span>}
+                  </td>
+                  <td className="hidden px-3 py-2 md:table-cell" title={packageOf(t.packageId)?.name}>
+                    <span className="rounded bg-gray-100 px-1.5 py-0.5 font-mono text-xs text-gray-600">
+                      {t.packageId.replace(/^PKG-/, "")}
+                    </span>
+                  </td>
+                  <td className="px-3 py-2 whitespace-nowrap">
+                    {abn > 0 && (
+                      <span className="rounded bg-red-100 px-1.5 py-0.5 text-xs font-semibold text-red-700">{abn} ผิดปกติ</span>
+                    )}
+                    {bl > 0 && (
+                      <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-700">{bl} ใกล้เกณฑ์</span>
+                    )}
+                    {abn === 0 && bl === 0 && t.results.length > 0 && <span className="text-xs text-gray-400">ปกติ</span>}
+                  </td>
+                  <td className="px-3 py-2">
+                    <StepBadge step={t.step} />
+                  </td>
+                  <td
+                    className={`hidden px-3 py-2 text-xs whitespace-nowrap tabular-nums sm:table-cell ${
+                      late ? "font-semibold text-red-600" : "text-gray-500"
+                    }`}
+                  >
+                    {t.step === "issued" ? "—" : fmtWait(wait)}
+                  </td>
+                </tr>
+              );
+            })}
+            {pageRows.length === 0 && (
+              <tr>
+                <td colSpan={9} className="px-3 py-12 text-center text-sm text-gray-400">
+                  {filterActive ? "ไม่มีรายการตามตัวกรอง" : `ไม่มีงานในแท็บ “${tabDef.label}” 🎉`}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* แบ่งหน้า */}
+      {rows.length > PAGE_SIZE && (
+        <div className="mt-3 flex items-center justify-between text-sm text-gray-600">
+          <span className="tabular-nums">
+            {curPage * PAGE_SIZE + 1}–{Math.min(rows.length, (curPage + 1) * PAGE_SIZE)} จาก {rows.length}
+          </span>
+          <div className="flex items-center gap-1">
+            <button
+              disabled={curPage === 0}
+              onClick={() => setPage(curPage - 1)}
+              className="rounded-lg border border-gray-300 bg-white px-3 py-1 disabled:opacity-40"
+            >
+              ← ก่อนหน้า
+            </button>
+            <span className="px-2 tabular-nums">
+              {curPage + 1} / {pageCount}
+            </span>
+            <button
+              disabled={curPage >= pageCount - 1}
+              onClick={() => setPage(curPage + 1)}
+              className="rounded-lg border border-gray-300 bg-white px-3 py-1 disabled:opacity-40"
+            >
+              ถัดไป →
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

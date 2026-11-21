@@ -1,26 +1,66 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #f5f7fa;
+  --foreground: #111827;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: -apple-system, "Sarabun", "IBM Plex Sans Thai", "Thonburi",
+    "Leelawadee UI", "Noto Sans Thai", "Segoe UI", Tahoma, sans-serif;
+}
+
+/* ---------- Print (ออกรายงานเป็น PDF ผ่าน print dialog) ---------- */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+  }
+  .print-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: 100% !important;
+  }
+  .ekg-page {
+    page: ekg;
+    break-before: page;
+    page-break-before: always;
+  }
+  .ekg-page h2 {
+    display: none !important;
+  }
+  .ekg-page .ekg-box {
+    border: none !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  .ekg-page .ekg-img {
+    width: 100%;
+    height: 194mm;
+    object-fit: contain;
+  }
+}
+
+/* @page ต้องอยู่ top-level */
+@page {
+  size: A4;
+  margin: 14mm 12mm;
+}
+
+/* หน้า EKG: แนวนอนเต็มหน้ากระดาษ A4 */
+@page ekg {
+  size: A4 landscape;
+  margin: 8mm;
 }

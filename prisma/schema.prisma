@@ -1,0 +1,222 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  ADMIN
+  STAFF
+  DOCTOR
+}
+
+enum Step {
+  registered
+  pulled
+  summarized
+  checklist
+  signed
+  issued
+}
+
+enum Flag {
+  normal
+  borderline
+  abnormal
+}
+
+enum TxnType {
+  individual
+  company
+}
+
+enum SignWho {
+  staff
+  doctor
+}
+
+enum QueueStatus {
+  pending
+  processed
+  quarantined
+}
+
+// ---------- ผู้ใช้ระบบ (staff/แพทย์/admin) ----------
+model User {
+  id           String   @id @default(uuid())
+  role         Role     @default(STAFF)
+  name         String
+  username     String   @unique
+  passwordHash String
+  totpSecret   String?
+  totpEnabled  Boolean  @default(false)
+  doctorId     String?  @unique
+  doctor       Doctor?  @relation(fields: [doctorId], references: [id])
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+}
+
+// ---------- Master data ----------
+model Doctor {
+  id      String @id @default(uuid())
+  name    String @unique
+  license String
+  sign    String? // dataURL ลายเซ็น e-sign
+  user    User?
+}
+
+model Company {
+  id           String        @id // code เช่น C01
+  name         String
+  customers    Customer[]
+  transactions Transaction[]
+}
+
+model Customer {
+  id           String        @id @default(uuid())
+  hn           String        @unique
+  name         String
+  gender       String
+  age          Int
+  phone        String
+  organizeId   String?
+  companyId    String?
+  company      Company?      @relation(fields: [companyId], references: [id])
+  transactions Transaction[]
+}
+
+model Package {
+  id           String        @id // PKG-A
+  name         String
+  price        Int           @default(0)
+  hasEkg       Boolean       @default(false)
+  itemKeys     String[] // สมาชิก mapping item keys
+  transactions Transaction[]
+}
+
+model Unit {
+  code String @id
+  th   String
+}
+
+model GroupDef {
+  name String @id
+}
+
+model MappingItem {
+  id        String  @id @default(uuid())
+  key       String  @unique
+  group     String
+  unit      String
+  lo        Float?
+  hi        Float?
+  textItem  Boolean @default(false)
+  misTable  String
+  misColumn String
+  transform String  @default("raw")
+  enabled   Boolean @default(true)
+  custom    Boolean @default(false)
+}
+
+model ConnectionSetting {
+  id       Int    @id @default(1)
+  type     String // mysql | api | file
+  host     String
+  database String
+  note     String
+}
+
+// ---------- คิวตรวจ ----------
+model Transaction {
+  id          String      @id @default(uuid())
+  date        String // yyyy-mm-dd
+  txn         Int
+  hn          String
+  packageId   String
+  package     Package     @relation(fields: [packageId], references: [id])
+  customerHn  String
+  customer    Customer    @relation(fields: [customerHn], references: [hn])
+  customerType TxnType
+  companyId   String?
+  company     Company?    @relation(fields: [companyId], references: [id])
+  step        Step        @default(registered)
+  doctorName  String?
+  checks      Json? // Record<string, boolean>
+  pdfHash     String?
+  results     LabResult[]
+  review      Review?
+  signatures  Signature[]
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@unique([date, txn, hn])
+}
+
+model LabResult {
+  id            String      @id @default(uuid())
+  transactionId String
+  transaction   Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  group         String
+  item          String
+  value         String
+  unit          String
+  ref           String
+  flag          Flag
+}
+
+model Review {
+  transactionId String      @id
+  transaction   Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  acks          Json // Record<item, boolean>
+  note          String
+  reviewedAt    DateTime?
+}
+
+model Signature {
+  id            String      @id @default(uuid())
+  transactionId String
+  transaction   Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  who           SignWho
+  signerName    String
+  dataUrl       String
+  hash          String // sha-256 ของ dataUrl — กันปฏิเสธ/ปลอมแปลง
+  signedAt      DateTime    @default(now())
+}
+
+// ไฟล์ภาพ EKG ที่เจ้าหน้าที่แนบ (จากเครื่องตรวจ) — เก็บ dataURL (base64)
+model EkgImage {
+  id        String   @id @default(uuid())
+  dataUrl   String
+  fileName  String?
+  mimeType  String?
+  hash      String   // sha-256 ของ dataUrl — กันปลอมแปลง/ตรวจซ้ำ
+  createdAt DateTime @default(now())
+}
+
+// ---------- คิวข้อมูลขาเข้าจาก sender ----------
+model InboxQueue {
+  id          String      @id @default(uuid())
+  sourceId    String      @unique // id จาก sender — idempotency
+  hospital    String?
+  payload     Json
+  status      QueueStatus @default(pending)
+  reason      String?
+  receivedAt  DateTime    @default(now())
+  processedAt DateTime?
+}
+
+// ---------- Audit log (append-only) ----------
+model AuditLog {
+  id       String   @id @default(uuid())
+  at       DateTime @default(now())
+  actor    String
+  role     String?
+  action   String
+  entity   String
+  entityId String?
+  detail   Json?
+}
+

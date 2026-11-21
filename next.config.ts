@@ -2,8 +2,9 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   /* config options here */
-  cacheComponents: true,
-  partialPrefetching: true,
+  // ปิด cacheComponents/partialPrefetching: ชนกับ ClientOnly (server/client ต่างกันโดยออกแบบ)
+  // ทำให้ client bootstrap ไม่ทำงาน — ไม่จำเป็นสำหรับ prototype ตัวนี้
+  devIndicators: false,
   turbopack: {
     rules: {
       "*.css": {
