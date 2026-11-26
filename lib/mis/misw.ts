@@ -5,30 +5,12 @@ import type { LabResult, Sex } from "../data";
 // ความหมายของแต่ละช่องอ้างอิง docs/misw-data-dictionary.md (IT ยืนยันแล้ว)
 // ============================================================
 
-// ---- รหัสรายการย่อยใน lab.lst → ชื่อรายการในระบบเรา (ชื่อเดียวกับหน้า Mapping)
-// 🟡 สมมติจากชื่อรายการทั่วไป — ต้องเทียบกับ labx.code จริงเมื่อได้ต่อ DB
-// key ใส่ได้ 2 แบบ: "BUN" (ทุกรหัสแลป) หรือ "L01:BUN" (เฉพาะรหัสแลปนั้น — ใช้ก่อน)
-// รายการที่ไม่อยู่ในนี้ จะใช้ labx.name (หรือรหัสย่อย) เป็นชื่อแทน
-export const MISW_ITEM_MAP: Record<string, string> = {
-  BUN: "BUN",
-  Cr: "Creatinine",
-  CR: "Creatinine",
-  LDL: "LDL",
-  HDL: "HDL",
-  CHOL: "Total Cholesterol",
-  TG: "Triglyceride",
-  SGOT: "SGOT (AST)",
-  AST: "SGOT (AST)",
-  SGPT: "SGPT (ALT)",
-  ALT: "SGPT (ALT)",
-  UA: "Uric Acid",
-  URIC: "Uric Acid",
-  HBA1C: "HbA1c",
-  Hb: "Hemoglobin",
-  HB: "Hemoglobin",
-  WBC: "WBC",
-  PLT: "Platelet",
-};
+// ---- ชื่อรายการที่ส่งออกไป = "ตำแหน่งต้นทางใน MISW" ไม่ใช่ชื่อในรายงาน
+//   lab.<รหัสแลป>:<รหัสย่อย>  เช่น lab.L01:BUN   (lab.code + รายการใน lab.lst)
+//   reg.<ช่อง>               เช่น reg.wt, reg.bp_sys
+// หน้าเว็บแปลงเป็นชื่อในรายงานตาม "ตั้งค่า Mapping MIS" (lib/mapping.ts → resolveMisItems)
+// ⇒ แอดมินแก้รหัสในหน้า Mapping ได้เอง ไม่ต้องแก้โค้ด
+export const labSource = (labCode: string, sub: string) => `lab.${labCode.trim()}:${sub.trim()}`;
 
 // ---- เพศ: MISW เก็บตัวอักษรไทยตัวเดียว (ช / ญ) — รองรับรูปแบบอื่นไว้ด้วย
 export function sexOf(v: unknown): Sex | undefined {
@@ -52,11 +34,6 @@ export function splitLab(lst: unknown, rep: unknown): { code: string; value: str
 
 export type LabxRow = { title: string; code: string; name?: string; unit?: string; normal?: string; mnormal?: string; fnormal?: string };
 
-// ชื่อรายการในระบบเรา จากรหัสแลป (lab.code) + รหัสย่อย (lab.lst)
-export function itemName(labCode: string, sub: string, x?: LabxRow): string {
-  return MISW_ITEM_MAP[`${labCode}:${sub}`] ?? MISW_ITEM_MAP[sub] ?? (x?.name?.trim() || sub);
-}
-
 // ค่าปกติตามเพศ: mnormal / fnormal ก่อน ถ้าว่างใช้ normal
 export function refOf(x: LabxRow | undefined, sex?: Sex): string {
   if (!x) return "";
@@ -76,7 +53,7 @@ export function labResults(rows: LabRow[], labx: LabxRow[], sex?: Sex): LabResul
       const x = xIndex.get(`${r.code}:${code}`);
       out.push({
         group: String(r.name ?? "").trim() || "Lab",
-        item: itemName(r.code, code, x),
+        item: labSource(r.code, code),
         value,
         unit: String(x?.unit ?? "").trim(),
         ref: refOf(x, sex),
@@ -95,7 +72,7 @@ export function labStatus(rows: LabRow[]): { ordered: number; received: string[]
   for (const r of rows) {
     for (const { code, value } of splitLab(r.lst, r.rep)) {
       ordered++;
-      if (value) received.push(itemName(r.code, code));
+      if (value) received.push(labSource(r.code, code));
     }
     const at = r.date ? `${String(r.date).slice(0, 10)} ${r.time ?? "00:00"}` : undefined;
     if (at && (!lastAt || at > lastAt)) lastAt = at;
@@ -104,6 +81,7 @@ export function labStatus(rows: LabRow[]): { ordered: number; received: string[]
 }
 
 // ---- Vital signs จากตาราง reg (รอบที่ 2 `*2` ใช้ถ้ามีค่า — วัดซ้ำ)
+//   reg.bmi คำนวณจาก wt/under · reg.bp_sys / reg.bp_dia แยกจาก bp ("120/80")
 export type RegVitals = { wt?: unknown; under?: unknown; bp?: unknown; bp2?: unknown; pulse?: unknown; pulse2?: unknown };
 
 function num(v: unknown): number | undefined {
@@ -119,15 +97,15 @@ export function vitalsFromReg(r: RegVitals): LabResult[] {
   };
   const wt = num(r.wt);
   const ht = num(r.under); // reg.under = ส่วนสูง (ซม.)
-  add("น้ำหนัก", wt, "kg", 1);
-  add("ส่วนสูง", ht, "cm");
-  if (wt && ht) add("BMI", wt / (ht / 100) ** 2, "kg/m²", 1);
+  add("reg.wt", wt, "kg", 1);
+  add("reg.under", ht, "cm");
+  if (wt && ht) add("reg.bmi", wt / (ht / 100) ** 2, "kg/m²", 1);
   const bp = /^\s*(\d{2,3})\s*\/\s*(\d{2,3})\s*$/.exec(String((String(r.bp2 ?? "").trim() || r.bp) ?? ""));
   if (bp) {
-    add("ความดันตัวบน (SBP)", Number(bp[1]), "mmHg");
-    add("ความดันตัวล่าง (DBP)", Number(bp[2]), "mmHg");
+    add("reg.bp_sys", Number(bp[1]), "mmHg");
+    add("reg.bp_dia", Number(bp[2]), "mmHg");
   }
-  add("ชีพจร", num(r.pulse2) ?? num(r.pulse), "ครั้ง/นาที");
+  add("reg.pulse", num(r.pulse2) ?? num(r.pulse), "ครั้ง/นาที");
   return out;
 }
 

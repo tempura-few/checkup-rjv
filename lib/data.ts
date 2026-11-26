@@ -146,8 +146,6 @@ export type ItemDef = {
   refF?: string;
   normalF?: [number, number];
   abnormalPoolF?: [number, number][];
-  // ตำแหน่งใน MIS (ค่าตั้งต้นของหน้า Mapping) — ไม่ระบุ = lab_result / ชื่อรายการแบบ snake_case
-  mis?: { table: string; column: string };
   late?: boolean; // ผลมักออกช้า (หลายวัน) — เริ่มใบประเมินได้โดยไม่ต้องรอ
 };
 
@@ -155,21 +153,21 @@ export type Sex = "ชาย" | "หญิง";
 
 export const GROUP_ITEMS: Record<string, ItemDef[]> = {
   "Vital Signs": [
-    { item: "น้ำหนัก", unit: "kg", ref: "—", normal: [48, 85], abnormalPool: [[48, 85]], noFlag: true, mis: { table: "vital_sign", column: "weight" } },
-    { item: "ส่วนสูง", unit: "cm", ref: "—", normal: [150, 180], abnormalPool: [[150, 180]], noFlag: true, mis: { table: "vital_sign", column: "height" } },
-    { item: "BMI", unit: "kg/m²", ref: "18.5–22.9", normal: [19, 22.8], abnormalPool: [[25.1, 31]], mis: { table: "vital_sign", column: "bmi" } },
-    { item: "ความดันตัวบน (SBP)", unit: "mmHg", ref: "90–139", normal: [105, 132], abnormalPool: [[142, 165]], mis: { table: "vital_sign", column: "sbp" } },
-    { item: "ความดันตัวล่าง (DBP)", unit: "mmHg", ref: "60–89", normal: [65, 85], abnormalPool: [[91, 102]], mis: { table: "vital_sign", column: "dbp" } },
-    { item: "ชีพจร", unit: "ครั้ง/นาที", ref: "60–100", normal: [64, 92], abnormalPool: [[102, 115]], mis: { table: "vital_sign", column: "pulse" } },
+    { item: "น้ำหนัก", unit: "kg", ref: "—", normal: [48, 85], abnormalPool: [[48, 85]], noFlag: true },
+    { item: "ส่วนสูง", unit: "cm", ref: "—", normal: [150, 180], abnormalPool: [[150, 180]], noFlag: true },
+    { item: "BMI", unit: "kg/m²", ref: "18.5–22.9", normal: [19, 22.8], abnormalPool: [[25.1, 31]] },
+    { item: "ความดันตัวบน (SBP)", unit: "mmHg", ref: "90–139", normal: [105, 132], abnormalPool: [[142, 165]] },
+    { item: "ความดันตัวล่าง (DBP)", unit: "mmHg", ref: "60–89", normal: [65, 85], abnormalPool: [[91, 102]] },
+    { item: "ชีพจร", unit: "ครั้ง/นาที", ref: "60–100", normal: [64, 92], abnormalPool: [[102, 115]] },
   ],
   "Physical Exam": [
-    { item: "ตรวจร่างกายโดยแพทย์", unit: "", ref: "ปกติ", normal: [0, 0], abnormalPool: [[0, 0]], text: true, mis: { table: "pe_result", column: "pe_summary" } },
+    { item: "ตรวจร่างกายโดยแพทย์", unit: "", ref: "ปกติ", normal: [0, 0], abnormalPool: [[0, 0]], text: true },
   ],
   // ค่าจากเครื่องวิเคราะห์องค์ประกอบร่างกาย (เช่น InBody) — ต้องยืนยันรุ่นเครื่อง/ช่องข้อมูลกับ รพ.
   "Body Composition": [
-    { item: "% ไขมันในร่างกาย", unit: "%", ref: "10–20", normal: [12, 19], abnormalPool: [[23, 30]], refF: "18–28", normalF: [20, 27], abnormalPoolF: [[31, 38]], mis: { table: "body_composition", column: "body_fat_pct" } },
-    { item: "มวลกล้ามเนื้อ", unit: "kg", ref: "—", normal: [24, 36], abnormalPool: [[24, 36]], noFlag: true, normalF: [18, 26], abnormalPoolF: [[18, 26]], mis: { table: "body_composition", column: "muscle_mass" } },
-    { item: "ไขมันในช่องท้อง (Visceral Fat)", unit: "ระดับ", ref: "1–9", normal: [3, 8], abnormalPool: [[11, 15]], mis: { table: "body_composition", column: "visceral_fat_level" } },
+    { item: "% ไขมันในร่างกาย", unit: "%", ref: "10–20", normal: [12, 19], abnormalPool: [[23, 30]], refF: "18–28", normalF: [20, 27], abnormalPoolF: [[31, 38]] },
+    { item: "มวลกล้ามเนื้อ", unit: "kg", ref: "—", normal: [24, 36], abnormalPool: [[24, 36]], noFlag: true, normalF: [18, 26], abnormalPoolF: [[18, 26]] },
+    { item: "ไขมันในช่องท้อง (Visceral Fat)", unit: "ระดับ", ref: "1–9", normal: [3, 8], abnormalPool: [[11, 15]] },
   ],
   CBC: [
     { item: "Hemoglobin", unit: "g/dL", ref: "13.0–17.0", normal: [13.5, 16], abnormalPool: [[10.8, 12.4]], refF: "12.0–15.5", normalF: [12.4, 14.8], abnormalPoolF: [[9.8, 11.4]] },
@@ -219,13 +217,13 @@ export const GROUP_ITEMS: Record<string, ItemDef[]> = {
     { item: "Chest X-Ray", unit: "", ref: "ปกติ", normal: [0, 0], abnormalPool: [[0, 0]], text: true },
   ],
   "US Abdomen": [
-    { item: "Ultrasound ช่องท้อง", unit: "", ref: "ปกติ", normal: [0, 0], abnormalPool: [[0, 0]], text: true, normalText: "ไม่พบรอยโรคผิดปกติ", mis: { table: "order_result_text", column: "us_abdomen" } },
+    { item: "Ultrasound ช่องท้อง", unit: "", ref: "ปกติ", normal: [0, 0], abnormalPool: [[0, 0]], text: true, normalText: "ไม่พบรอยโรคผิดปกติ" },
   ],
   Mammogram: [
     { item: "Mammogram", unit: "", ref: "ปกติ", normal: [0, 0], abnormalPool: [[0, 0]], text: true, normalText: "BI-RADS 1 — ปกติ", late: true },
   ],
   "Pap Smear": [
-    { item: "ตรวจคัดกรองมะเร็งปากมดลูก", unit: "", ref: "ปกติ", normal: [0, 0], abnormalPool: [[0, 0]], text: true, normalText: "NILM — ไม่พบเซลล์ผิดปกติ", late: true, mis: { table: "order_result_text", column: "pap_smear" } },
+    { item: "ตรวจคัดกรองมะเร็งปากมดลูก", unit: "", ref: "ปกติ", normal: [0, 0], abnormalPool: [[0, 0]], text: true, normalText: "NILM — ไม่พบเซลล์ผิดปกติ", late: true },
   ],
 };
 

@@ -21,18 +21,31 @@ import {
   type PackageDef,
   type Transaction,
 } from "./data";
-import { DEFAULT_UNITS, applyMapping, completenessOf, defaultMapping, type MappingConfig } from "./mapping";
+import {
+  DEFAULT_UNITS,
+  applyMapping,
+  completenessOf,
+  defaultMapping,
+  getActiveMapping,
+  resolveMisItems,
+  setActiveMapping,
+  type MappingConfig,
+} from "./mapping";
 import type { MisQueueRow, MisResults } from "./mis/types";
 
 const LS_KEY = "checkup_txns_v3"; // v3: แพ็กเกจจริง + เกณฑ์ตามเพศ (ข้อมูลตัวอย่างเดิมถูกทิ้ง)
 const LS_MAP_KEY = "checkup_mapping_v3";
+// ชื่อตารางสมมติก่อนได้ data dictionary ของ MISW
+const LEGACY_MIS_TABLES = new Set(["vital_sign", "lab_result", "order_result_text", "pe_result", "body_composition"]);
 
 // ดึงผลจาก MIS แบบสด (อ่านอย่างเดียว) — ใช้ทั้งตอนเริ่มใบประเมินและตอนเทียบก่อนแพทย์เซ็น
 export async function fetchMisResults(vn: string): Promise<MisResults> {
   const res = await fetch(`/api/mis/results?vn=${encodeURIComponent(vn)}`, { cache: "no-store" });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error ?? `MIS ตอบกลับ ${res.status}`);
-  return body as MisResults;
+  // MISW ส่งตำแหน่งต้นทาง (reg.wt, lab.L01:BUN) — แปลงเป็นชื่อในรายงานตามหน้า Mapping
+  const r = body as MisResults;
+  return { ...r, items: resolveMisItems(r.items, getActiveMapping()) };
 }
 
 type Ctx = {
@@ -103,9 +116,15 @@ export function CheckupProvider({ children }: { children: ReactNode }) {
           });
         if (!Array.isArray(cfg.companies)) cfg.companies = d.companies;
         if (!Array.isArray(cfg.packageMeta)) cfg.packageMeta = d.packageMeta;
-        cfg.items = cfg.items.map((it) =>
-          it.late === undefined ? { ...it, late: d.items.find((x) => x.key === it.key)?.late ?? false } : it
-        );
+        cfg.items = cfg.items.map((it) => {
+          const def = d.items.find((x) => x.key === it.key);
+          let out = it.late === undefined ? { ...it, late: def?.late ?? false } : it;
+          // config ที่บันทึกก่อนได้โครงสร้าง MISW จริง (ตารางสมมติ) — ย้ายไปตำแหน่งจริงตามค่าตั้งต้น
+          if (LEGACY_MIS_TABLES.has(out.misTable))
+            out = def ? { ...out, misTable: def.misTable, misColumn: def.misColumn } : { ...out, misTable: "pending" };
+          return out;
+        });
+        if (cfg.connection?.database === "mis_hosp") cfg.connection = { ...cfg.connection, database: d.connection.database };
         setConfigState(cfg);
       }
     } catch {
@@ -132,6 +151,7 @@ export function CheckupProvider({ children }: { children: ReactNode }) {
         .map((m) => ({ id: m.code, name: m.name, short: m.name, groups: [], hasEkg: m.hasEkg }))
     );
     setMasterRegistry({ packages, companies: config.companies, doctors: config.doctors });
+    setActiveMapping(config);
     setMasterTick((t) => t + 1);
   }, [config]);
 

@@ -10,6 +10,7 @@ import type { MisQueueRow, MisSource } from "./types";
 //   MisQueueRow.vn  = reg.txn (running ไม่ซ้ำ — ทุกตารางสั่งเชื่อมด้วย txn)
 //   MisQueueRow.txn = reg.vn  (ลำดับลงทะเบียนในวัน "001" — ใช้เรียงคิว)
 // visit ตรวจสุขภาพ = visit ที่มีชุด order ใน preord_ad
+// ชื่อรายการที่ส่งออก = ตำแหน่งต้นทาง (reg.wt, lab.L01:BUN) — หน้าเว็บแปลงเป็นชื่อในรายงานตามหน้า Mapping
 // ยังไม่ได้: lis (สถานะ reported), radlbl (ผลอ่าน X-ray), doc (ชื่อแพทย์), tbllu
 // ============================================================
 
@@ -57,6 +58,16 @@ function visitFilter(): { sql: string; params: string[] } {
 
 const LAB_COLS = "txn, code, name, lst, rep, date, time";
 const VITAL_COLS = "wt, under, bp, bp2, pulse, pulse2";
+
+// master แลปของรหัสแลปที่ปรากฏใน rows (หน่วย + ค่าปกติตามเพศ)
+async function labxFor(rows: LabRow[]): Promise<LabxRow[]> {
+  const codes = [...new Set(rows.map((r) => r.code))];
+  if (!codes.length) return [];
+  return q<LabxRow>(
+    "SELECT title, code, name, unit, normal, mnormal, fnormal FROM labx WHERE cancel = 0 AND title IN (?)",
+    [codes]
+  );
+}
 
 // รายการที่มีผลแล้ว = vital signs ใน reg + แลปที่มีค่า
 function received(reg: Record<string, unknown> | undefined, labs: LabRow[]) {
@@ -134,13 +145,7 @@ export const mysqlSource: MisSource = {
     if (!reg) return null;
     const sex = sexOf(reg.sex);
     const rows = (await labRows([vn])).get(vn) ?? [];
-    const codes = [...new Set(rows.map((r) => r.code))];
-    const labx = codes.length
-      ? await q<LabxRow>(
-          "SELECT title, code, name, unit, normal, mnormal, fnormal FROM labx WHERE cancel = 0 AND title IN (?)",
-          [codes]
-        )
-      : [];
+    const labx = await labxFor(rows);
     return { vn, items: [...vitalsFromReg(reg), ...labResults(rows, labx, sex)] };
   },
 

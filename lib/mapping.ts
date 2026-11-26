@@ -18,8 +18,10 @@ export type MappingItem = {
   hiF?: number | null;
   late?: boolean; // ผลตามมาทีหลังได้ (เช่น Pap smear) — ไม่ต้องรอก่อนเริ่มใบประเมิน
   textItem: boolean; // ผลเป็นข้อความ (X-ray, คำอ่าน EKG…)
-  misTable: string; // ตารางฝั่ง MIS
-  misColumn: string; // คอลัมน์/ฟิลด์ฝั่ง MIS
+  // ตำแหน่งใน MISW (ดู MIS_SOURCES): reg + ช่อง · lab + รหัสย่อย ("BUN" หรือ "L01:BUN") ·
+  // radlbl + รหัส X-ray · ours = บันทึกในระบบเรา · pending = ยังไม่รู้ว่าอยู่ไหน
+  misTable: string;
+  misColumn: string;
   transform: "raw" | "code_text" | "div10" | "mul10";
   enabled: boolean;
   custom?: boolean; // รายการที่ผู้ใช้เพิ่มเอง (แก้ชื่อ/ลบได้ — รายการตั้งต้นปิดได้อย่างเดียว)
@@ -115,7 +117,107 @@ export function refTextOf(it: MappingItem, sex?: Sex): string {
   return "—";
 }
 
-// ค่าตั้งต้น: สร้างจากโครงสร้างรายการตรวจที่มีอยู่ + ชื่อตาราง/คอลัมน์สมมติฝั่ง MIS
+// ============================================================
+// แหล่งข้อมูลใน MISW (ตามที่ IT ของ รพ. กรอก data dictionary — docs/misw-data-dictionary.md)
+// ============================================================
+export const MIS_SOURCES: { table: string; label: string; hint: string; columns?: { value: string; label: string }[] }[] = [
+  {
+    table: "reg",
+    label: "reg — ลงทะเบียน (vital signs)",
+    hint: "ช่องในตาราง reg",
+    columns: [
+      { value: "wt", label: "wt — น้ำหนัก" },
+      { value: "under", label: "under — ส่วนสูง" },
+      { value: "bmi", label: "bmi — คำนวณจาก wt / under" },
+      { value: "bp_sys", label: "bp_sys — ความดันตัวบน (จาก bp / bp2)" },
+      { value: "bp_dia", label: "bp_dia — ความดันตัวล่าง (จาก bp / bp2)" },
+      { value: "pulse", label: "pulse — ชีพจร (pulse2 ถ้ามี)" },
+    ],
+  },
+  { table: "lab", label: "lab — ผลแลป (lst/rep)", hint: "รหัสย่อยใน lab.lst = labx.code เช่น BUN หรือ L01:BUN" },
+  { table: "radlbl", label: "radlbl — ผลอ่าน X-ray (รอโครงสร้าง)", hint: "รหัส X-ray (radx.code)" },
+  { table: "ours", label: "บันทึกในระบบเรา", hint: "ไม่ดึงจาก MIS" },
+  { table: "pending", label: "ยังไม่รู้ว่าอยู่ไหน", hint: "รอ IT แจ้ง" },
+];
+// แหล่งที่ตัวเชื่อม MIS อ่านได้แล้ว
+export const MIS_READABLE = new Set(["reg", "lab"]);
+
+// ค่าตั้งต้นตำแหน่งใน MISW ของแต่ละรายการ
+// 🟢 reg ยืนยันจาก IT · 🟡 รหัสย่อยแลป / X-ray เดาจากชื่อทั่วไป — ต้องเทียบกับ labx.code จริง
+const MISW_DEFAULTS: Record<string, [string, string]> = {
+  "น้ำหนัก": ["reg", "wt"],
+  "ส่วนสูง": ["reg", "under"],
+  BMI: ["reg", "bmi"],
+  "ความดันตัวบน (SBP)": ["reg", "bp_sys"],
+  "ความดันตัวล่าง (DBP)": ["reg", "bp_dia"],
+  "ชีพจร": ["reg", "pulse"],
+  "ตรวจร่างกายโดยแพทย์": ["ours", "physical_exam"],
+  "% ไขมันในร่างกาย": ["pending", "body_fat_pct"],
+  "มวลกล้ามเนื้อ": ["pending", "muscle_mass"],
+  "ไขมันในช่องท้อง (Visceral Fat)": ["pending", "visceral_fat"],
+  Hemoglobin: ["lab", "Hb"],
+  WBC: ["lab", "WBC"],
+  Platelet: ["lab", "PLT"],
+  "Fasting Blood Sugar": ["lab", "FBS"],
+  HbA1c: ["lab", "HbA1c"],
+  "Total Cholesterol": ["lab", "CHOL"],
+  Triglyceride: ["lab", "TG"],
+  HDL: ["lab", "HDL"],
+  LDL: ["lab", "LDL"],
+  "SGOT (AST)": ["lab", "SGOT"],
+  "SGPT (ALT)": ["lab", "SGPT"],
+  ALP: ["lab", "ALP"],
+  "Total Protein": ["lab", "TP"],
+  Albumin: ["lab", "ALB"],
+  Globulin: ["lab", "GLOB"],
+  BUN: ["lab", "BUN"],
+  Creatinine: ["lab", "Cr"],
+  eGFR: ["lab", "eGFR"],
+  TSH: ["lab", "TSH"],
+  PSA: ["lab", "PSA"],
+  CEA: ["lab", "CEA"],
+  AFP: ["lab", "AFP"],
+  "Uric Acid": ["lab", "URIC"],
+  Urinalysis: ["lab", "UA"],
+  "Chest X-Ray": ["radlbl", "CXR"],
+  "Ultrasound ช่องท้อง": ["radlbl", "US_ABD"],
+  Mammogram: ["radlbl", "MAMMO"],
+  "ตรวจคัดกรองมะเร็งปากมดลูก": ["pending", "pap_smear"],
+};
+
+// key ต้นทางของรายการ เช่น "reg.wt", "lab.BUN", "lab.L01:BUN"
+export function misSourceKey(i: Pick<MappingItem, "misTable" | "misColumn">): string {
+  return `${i.misTable}.${i.misColumn.trim()}`;
+}
+
+// ตำแหน่งที่ตั้งในหน้า Mapping ตรงกับค่าที่ MIS ส่งมาไหม
+//   lab.BUN ตรงกับ lab.<รหัสแลปใดก็ได้>:BUN · lab.L01:BUN ต้องตรงทั้งคู่ · ไม่สนตัวพิมพ์เล็กใหญ่
+export function misSourceMatches(i: Pick<MappingItem, "misTable" | "misColumn">, got: string): boolean {
+  const want = misSourceKey(i).toLowerCase();
+  const g = got.toLowerCase();
+  if (want === g) return true;
+  return i.misTable === "lab" && !i.misColumn.includes(":") && g.startsWith("lab.") && g.endsWith(`:${i.misColumn.trim().toLowerCase()}`);
+}
+
+// ชื่อที่ MIS ส่งมา → ชื่อรายการในรายงาน (ไม่ตรงกับรายการไหน = คืนชื่อเดิม เช่น MIS จำลองที่ส่งชื่อมาตรง ๆ)
+export function resolveMisName(got: string, cfg: MappingConfig): string {
+  if (!got.includes(".")) return got;
+  return cfg.items.find((i) => misSourceMatches(i, got))?.key ?? got;
+}
+export function resolveMisItems<T extends { item: string }>(items: T[], cfg: MappingConfig): T[] {
+  return items.map((r) => ({ ...r, item: resolveMisName(r.item, cfg) }));
+}
+
+// mapping ที่หน้าเว็บใช้อยู่ — store ตั้งให้ทุกครั้งที่ config เปลี่ยน (ใช้ตอนแปลงชื่อจาก MIS)
+let activeMapping: MappingConfig | null = null;
+export function setActiveMapping(c: MappingConfig) {
+  activeMapping = c;
+}
+export function getActiveMapping(): MappingConfig {
+  return (activeMapping ??= defaultMapping());
+}
+
+// ค่าตั้งต้น: สร้างจากโครงสร้างรายการตรวจที่มีอยู่ + ตำแหน่งใน MISW (MISW_DEFAULTS)
 export function defaultMapping(): MappingConfig {
   const items: MappingItem[] = [];
   for (const [group, defs] of Object.entries(GROUP_ITEMS)) {
@@ -132,8 +234,8 @@ export function defaultMapping(): MappingConfig {
         hiF: pf?.hi ?? null,
         late: !!d.late,
         textItem: p.text || !!d.text,
-        misTable: d.mis?.table ?? (d.text ? "order_result_text" : "lab_result"),
-        misColumn: d.mis?.column ?? slug(d.item),
+        misTable: MISW_DEFAULTS[d.item]?.[0] ?? "lab",
+        misColumn: MISW_DEFAULTS[d.item]?.[1] ?? slug(d.item),
         transform: d.text ? "code_text" : "raw",
         enabled: true,
       });
@@ -147,7 +249,7 @@ export function defaultMapping(): MappingConfig {
     connection: {
       type: "mysql",
       host: "10.0.20.15",
-      database: "mis_hosp",
+      database: "mis",
       note: "read-only user สำหรับ sync เท่านั้น",
     },
     items,
@@ -198,22 +300,35 @@ export function applyMapping(results: LabResult[], cfg: MappingConfig, sex?: Sex
 
 // สร้าง "โครงสร้างการดึง" จาก config — ให้เห็นชัดว่าจะยิงอะไรไปที่ MIS จริง
 export function buildQueryPreview(cfg: MappingConfig): string {
-  const cols = cfg.items
-    .filter((i) => i.enabled)
-    .map((i) => `  l.${i.misColumn}${i.transform !== "raw" ? ` /* transform: ${i.transform} */` : ""} AS ${slug(i.key)}`)
-    .join(",\n");
+  const on = cfg.items.filter((i) => i.enabled);
   if (cfg.connection.type === "mysql") {
+    const regCols = on.filter((i) => i.misTable === "reg");
+    const labs = on.filter((i) => i.misTable === "lab");
+    const other = on.filter((i) => !MIS_READABLE.has(i.misTable));
+    const raw: Record<string, string> = { wt: "wt", under: "under", bmi: "wt, under", bp_sys: "bp, bp2", bp_dia: "bp, bp2", pulse: "pulse, pulse2" };
+    const need = [...new Set(regCols.flatMap((i) => (raw[i.misColumn] ?? i.misColumn).split(", ")))];
+    const subs = labs.map((i) => `'${i.misColumn.split(":").pop()}'`);
     return [
-      `-- ดึงคิวตรวจสุขภาพ + ผลแลป จาก MIS (${cfg.connection.host}/${cfg.connection.database})`,
-      `SELECT v.hn,`,
-      `       v.vn AS txn_seq,`,
-      `       v.visit_date AS tx_date,`,
-      `       v.pkg_code AS package_code,`,
-      cols + ",",
-      `FROM visit v`,
-      `  JOIN lab_result l ON l.vn = v.vn`,
-      `WHERE v.clinic_code = 'CHKUP'`,
-      `  AND v.visit_date = :sync_date;`,
+      `-- MISW @ ${cfg.connection.host}/${cfg.connection.database} (อ่านอย่างเดียว · lib/mis/mysql.ts)`,
+      `-- 1) คิวรายวัน: visit ที่มีชุด order (preord_ad → preo.code = แพ็กเกจ)`,
+      `SELECT r.txn, r.vn, r.date, r.hn, r.ttl, r.name, r.lname, r.sex, m.comp,`,
+      `       ${need.map((c) => `r.${c}`).join(", ") || "/* ไม่มี vital */ NULL"},`,
+      `       (SELECT p.code FROM preord_ad a JOIN preo p ON p.txn = a.ord_ser`,
+      `         WHERE a.txn = r.txn ORDER BY a.date_ord LIMIT 1) AS package_code`,
+      `  FROM reg r LEFT JOIN mis m ON m.hn = r.hn`,
+      ` WHERE r.date = :sync_date AND EXISTS (SELECT 1 FROM preord_ad a WHERE a.txn = r.txn);`,
+      ``,
+      `-- 2) vital signs (${regCols.length} รายการ):`,
+      ...regCols.map((i) => `--    reg.${i.misColumn.padEnd(8)} → ${i.key}`),
+      ``,
+      `-- 3) ผลแลป (${labs.length} รายการ): lst / rep คั่นด้วย ';' จับคู่ตามลำดับ`,
+      `SELECT txn, code, name, lst, rep FROM lab WHERE txn IN (:txns);`,
+      `SELECT title, code, unit, normal, mnormal, fnormal FROM labx`,
+      ` WHERE cancel = 0 AND code IN (${subs.join(", ") || "''"});`,
+      ...labs.map((i) => `--    ${i.misColumn.padEnd(10)} → ${i.key}`),
+      ...(other.length
+        ? [``, `-- ยังไม่ดึงจาก MIS (${other.length} รายการ):`, ...other.map((i) => `--    [${i.misTable}] ${i.key}${i.misTable === "radlbl" ? " — รอโครงสร้าง radlbl" : i.misTable === "ours" ? " — บันทึกในระบบเรา" : " — รอ IT แจ้งตำแหน่ง"}`)]
+        : []),
     ].join("\n");
   }
   if (cfg.connection.type === "api") {
@@ -246,9 +361,10 @@ export type Completeness = {
 };
 
 export function completenessOf(packageId: string, receivedItems: string[], cfg: MappingConfig): Completeness {
-  const got = new Set(receivedItems);
+  const got = new Set(receivedItems.map((n) => resolveMisName(n, cfg)));
   const keys = new Set(cfg.packages[packageId] ?? []);
-  const expected = cfg.items.filter((i) => i.enabled && keys.has(i.key));
+  // รายการที่บันทึกในระบบเรา (ตรวจร่างกายโดยแพทย์) ไม่ได้มาจาก MIS — ไม่ต้องรอ
+  const expected = cfg.items.filter((i) => i.enabled && keys.has(i.key) && i.misTable !== "ours");
   const missing = expected.filter((i) => !got.has(i.key));
   return {
     expected: expected.length,

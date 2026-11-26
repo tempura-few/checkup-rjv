@@ -8,6 +8,8 @@ import {
   buildQueryPreview,
   defaultMapping,
   hasFemaleRange,
+  MIS_READABLE,
+  MIS_SOURCES,
   refTextOf,
   type MappingConfig,
   type MappingItem,
@@ -51,7 +53,7 @@ export default function MappingPage() {
           lo: null,
           hi: null,
           textItem: false,
-          misTable: "lab_result",
+          misTable: "lab",
           misColumn: "",
           transform: "raw",
           enabled: true,
@@ -183,7 +185,7 @@ export default function MappingPage() {
         <div>
           <h1 className="text-2xl font-bold">ตั้งค่าโครงสร้างดึงข้อมูลจาก MIS</h1>
           <p className="text-sm text-gray-500">
-            กำหนดว่าแต่ละช่องในใบตรวจสุขภาพดึงจาก table/column ไหนของ MIS + เกณฑ์ปกติ +
+            กำหนดว่าแต่ละช่องในใบตรวจสุขภาพดึงจากตาราง/ช่องไหนของ MISW (ตาม data dictionary ที่ IT กรอก) + เกณฑ์ปกติ +
             การจัด package — sync และรายงานจะใช้โครงสร้างนี้ (ต่อ รพ. ใหม่ก็ตั้งค่าหน้านี้ ไม่ต้องแก้โค้ด)
           </p>
         </div>
@@ -271,7 +273,7 @@ export default function MappingPage() {
           <button
             onClick={() =>
               setTestMsg(
-                `เชื่อมต่อสำเร็จ (mock) — พบตาราง visit, lab_result, order_result_text ที่ ${draft.connection.host}`
+                `เชื่อมต่อสำเร็จ (mock) — พบตาราง reg, mis, lab, labx, preord_ad, preo ที่ ${draft.connection.host}`
               )
             }
             className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-700"
@@ -296,7 +298,7 @@ export default function MappingPage() {
       <section className="mt-6 overflow-hidden rounded-xl border border-gray-200 bg-white">
         <div className="flex items-center justify-between border-b border-gray-100 px-5 py-3">
           <span className="text-sm font-semibold text-gray-700">
-            ③ Mapping รายการตรวจ → ฟิลด์ฝั่ง MIS ({draft.items.filter((i) => i.enabled).length}/
+            ③ Mapping รายการตรวจ → ตำแหน่งใน MISW ({draft.items.filter((i) => i.enabled).length}/
             {draft.items.length} รายการเปิดใช้)
           </span>
           <button
@@ -323,8 +325,10 @@ export default function MappingPage() {
                 <th className="px-3 py-2">ใช้</th>
                 <th className="px-2 py-2">กลุ่มในรายงาน</th>
                 <th className="px-2 py-2">รายการ (ในใบรายงาน)</th>
-                <th className="px-2 py-2">MIS table</th>
-                <th className="px-2 py-2">MIS column</th>
+                <th className="px-2 py-2">ตาราง MISW</th>
+                <th className="px-2 py-2" title="reg: ชื่อช่อง · lab: รหัสย่อยใน lab.lst = labx.code (เช่น BUN หรือ L01:BUN) · radlbl: รหัส X-ray">
+                  ช่อง / รหัส
+                </th>
                 <th className="px-2 py-2">หน่วย</th>
                 <th className="px-2 py-2">เกณฑ์ปกติ (ต่ำ–สูง)</th>
                 <th className="px-2 py-2">แปลงค่า</th>
@@ -382,19 +386,47 @@ export default function MappingPage() {
                       )}
                     </td>
                     <td className="px-2 py-1.5">
-                      <input
+                      <select
                         value={it.misTable}
-                        onChange={(e) => up({ misTable: e.target.value })}
-                        className="w-32 rounded border border-gray-200 px-1.5 py-1 font-mono"
-                      />
+                        onChange={(e) => {
+                          const src = MIS_SOURCES.find((x) => x.table === e.target.value);
+                          up({ misTable: e.target.value, misColumn: src?.columns?.[0]?.value ?? it.misColumn });
+                        }}
+                        title={MIS_SOURCES.find((x) => x.table === it.misTable)?.hint}
+                        className={`w-36 rounded border px-1.5 py-1 ${
+                          MIS_READABLE.has(it.misTable) ? "border-gray-200" : "border-amber-300 bg-amber-50 text-amber-800"
+                        }`}
+                      >
+                        {!MIS_SOURCES.some((x) => x.table === it.misTable) && <option value={it.misTable}>{it.misTable}</option>}
+                        {MIS_SOURCES.map((x) => (
+                          <option key={x.table} value={x.table}>
+                            {x.label}
+                          </option>
+                        ))}
+                      </select>
                     </td>
                     <td className="px-2 py-1.5">
-                      <input
-                        value={it.misColumn}
-                        placeholder="เช่น vit_d"
-                        onChange={(e) => up({ misColumn: e.target.value })}
-                        className="w-28 rounded border border-gray-200 px-1.5 py-1 font-mono"
-                      />
+                      {MIS_SOURCES.find((x) => x.table === it.misTable)?.columns ? (
+                        <select
+                          value={it.misColumn}
+                          onChange={(e) => up({ misColumn: e.target.value })}
+                          className="w-28 rounded border border-gray-200 px-1.5 py-1 font-mono"
+                        >
+                          {MIS_SOURCES.find((x) => x.table === it.misTable)!.columns!.map((c) => (
+                            <option key={c.value} value={c.value} title={c.label}>
+                              {c.value}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          value={it.misColumn}
+                          placeholder={it.misTable === "lab" ? "เช่น BUN หรือ L01:BUN" : ""}
+                          title={MIS_SOURCES.find((x) => x.table === it.misTable)?.hint}
+                          onChange={(e) => up({ misColumn: e.target.value })}
+                          className="w-28 rounded border border-gray-200 px-1.5 py-1 font-mono"
+                        />
+                      )}
                     </td>
                     <td className="px-2 py-1.5">
                       <select

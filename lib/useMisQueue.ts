@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { getActiveMapping, resolveMisName } from "./mapping";
 import type { MisQueueRow } from "./mis/types";
 
 // อ่านคิววันนี้จาก MIS แบบสด — ถามซ้ำทุก 30 วินาทีและทุกครั้งที่กลับมาที่แท็บ
@@ -75,7 +76,12 @@ export function useMisReceived(vns: string[]): Record<string, string[]> {
           body: JSON.stringify({ vns: list }),
           cache: "no-store",
         });
-        if (res.ok) setData(await res.json());
+        if (res.ok) {
+          // MISW ส่งตำแหน่งต้นทาง — แปลงเป็นชื่อในรายงานตามหน้า Mapping
+          const cfg = getActiveMapping();
+          const raw = (await res.json()) as Record<string, string[]>;
+          setData(Object.fromEntries(Object.entries(raw).map(([vn, names]) => [vn, names.map((n) => resolveMisName(n, cfg))])));
+        }
       } catch {
         /* MIS ไม่ตอบ — ลองรอบถัดไป */
       }
