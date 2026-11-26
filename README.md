@@ -57,7 +57,7 @@ npm run dev
 
 ## เชื่อม MIS (อ่านสด · อ่านอย่างเดียว · ใน LAN ของ รพ.)
 
-ระบบติดตั้งใน LAN ของโรงพยาบาลและ**อ่าน MIS ตรงผ่าน DB view แบบอ่านอย่างเดียว** —
+ระบบติดตั้งใน LAN ของโรงพยาบาลและ**อ่านตารางของ MISW ตรง ๆ แบบอ่านอย่างเดียว** (MySQL 5.0, tis620 — ความหมายแต่ละช่องดู `docs/misw-data-dictionary.md`) —
 ไม่ sync เก็บทุกอย่าง จะดึงผลมาเก็บในระบบเราก็ต่อเมื่อเจ้าหน้าที่ **เริ่มใบประเมิน** เท่านั้น
 
 | ขั้น | ข้อมูลมาจาก |
@@ -75,41 +75,46 @@ npm run dev
 
 ```bash
 MIS_SOURCE=mysql          # ไม่ตั้ง = ใช้ MIS จำลอง (lib/mis/mock.ts)
-MIS_DB_HOST=10.0.20.15    # read replica ของ MIS
+MIS_DB_HOST=10.0.20.15    # read replica ของ MISW (ถ้ามี)
 MIS_DB_PORT=3306
-MIS_DB_NAME=mis_hosp
+MIS_DB_NAME=mis
 MIS_DB_USER=report_ro
 MIS_DB_PASS=...
+# MIS_DB_CHARSET=TIS620_THAI_CI   # ค่าเริ่มต้นให้ server แปลง tis620 → utf8 · ลองตัวนี้ถ้าภาษาไทยเพี้ยน
+# MIS_CHECKUP_COMEFOR=...         # กรองเฉพาะ reg.comefor ตรวจสุขภาพ (รอรหัสจาก tbllu)
+# MIS_CHECKUP_ROOM=...            # กรองเฉพาะ reg.room ห้อง Check up
 ```
 
-### สิ่งที่ขอจาก IT ของ รพ.: view 2 ตัว + user ที่ SELECT ได้แค่ view เหล่านี้
+### อ่านจากตารางไหน (`lib/mis/mysql.ts` + ตัวแปลง `lib/mis/misw.ts`)
+
+| ข้อมูล | ตาราง MISW |
+|---|---|
+| คิวรายวัน | `reg` (วันที่ = `reg.date`) + ชื่อบริษัท `mis.comp` · เฉพาะ visit ที่มีชุด order ใน `preord_ad` |
+| แพ็กเกจ | `preord_ad.txn` → `preo.code` (visit มีหลายชุด = เลือกชุดแรกที่สั่ง) |
+| Vital signs | `reg.wt`, `reg.under` (ส่วนสูง), `reg.bp`/`bp2`, `reg.pulse`/`pulse2` (รอบ 2 ใช้ก่อนถ้ามีค่า) · BMI คำนวณเอง |
+| ผลแลป | `lab.lst` / `lab.rep` แยกด้วย `;` จับคู่ตามลำดับ → หน่วย + ค่าปกติตามเพศจาก `labx` (`title` = `lab.code`, `code` = รายการย่อย, `cancel = 0`) |
+| ชื่อรายการ | รหัสย่อยแปลงเป็นชื่อในระบบเราด้วย `MISW_ITEM_MAP` ใน `lib/mis/misw.ts` (ยังเป็นค่าสมมติ — ต้องเทียบกับ `labx` จริง) ถ้าไม่อยู่ในตารางใช้ `labx.name` |
+
+คีย์: ในระบบเรา `vn` = `reg.txn` (ไม่ซ้ำ ใช้ดึงผล) และเลขคิว = `reg.vn` (ลำดับในวัน `001`)
+· ผลครบ = ทุกรายการย่อยใน `lab.lst` มีค่า (ตาราง `lab` ไม่มีสถานะ "reported")
+
+**สิ่งที่ขอจาก IT:** user ที่ `GRANT SELECT` ได้แค่ `reg, mis, lab, labx, preord_ad, preo` (บน replica ถ้ามี)
+และโครงสร้างตาราง `lis`, `radlbl`, `doc`, `tbllu` — ยังทำไม่ได้: สถานะ reported, ผลอ่าน X-ray, ชื่อแพทย์, กรองเฉพาะห้องตรวจสุขภาพ
 
 ```sql
--- คิวตรวจสุขภาพ (ไม่มีค่าผลแลป) — ปรับ FROM/JOIN ตาม schema จริงของ MIS
-CREATE VIEW v_checkup_queue AS
-SELECT v.vn, v.visit_date, v.queue_no AS txn_seq, v.hn,
-       CONCAT(p.fname, ' ', p.lname) AS patient_name, p.sex,
-       v.pkg_code AS package_code, v.company_code,
-       (/* ผลครบตามแพ็กเกจ */ ...) AS result_ready,   -- 0/1
-       (/* จำนวนกลุ่มที่ผลออกแล้ว */ ...) AS result_count,
-       GREATEST(v.updated_at, /* ผลล่าสุด */ ...) AS updated_at
-FROM visit v JOIN patient p ON p.hn = v.hn
-WHERE v.clinic_code = 'CHKUP';
-
--- ผลแลปราย item
-CREATE VIEW v_checkup_result AS
-SELECT l.vn, g.group_name, l.item_name, l.result_value, l.unit, l.ref_range
-FROM lab_result l JOIN lab_group g ON g.code = l.group_code;
-
 CREATE USER 'report_ro'@'<ip เครื่องระบบรายงาน>' IDENTIFIED BY '...';
-GRANT SELECT ON mis_hosp.v_checkup_queue  TO 'report_ro'@'<ip>';
-GRANT SELECT ON mis_hosp.v_checkup_result TO 'report_ro'@'<ip>';
+GRANT SELECT ON mis.reg       TO 'report_ro'@'<ip>';
+GRANT SELECT ON mis.mis       TO 'report_ro'@'<ip>';
+GRANT SELECT ON mis.lab       TO 'report_ro'@'<ip>';
+GRANT SELECT ON mis.labx      TO 'report_ro'@'<ip>';
+GRANT SELECT ON mis.preord_ad TO 'report_ro'@'<ip>';
+GRANT SELECT ON mis.preo      TO 'report_ro'@'<ip>';
 ```
 
 ### ผลครบหรือยัง + ผลที่ออกช้า
 
 - ระบบ**ตรวจเองว่าผลครบ**โดยเทียบรายการในแพ็กเกจ (หน้า Mapping ④) กับรายการที่ MIS มีผลแล้ว —
-  ไม่เชื่อธง `result_ready` ของ MIS อย่างเดียว · ถ้า MIS แจ้งครบแต่ขาด คิวจะขึ้นเตือนสีแดง
+  ไม่เชื่อสถานะ "ครบ" จาก MIS อย่างเดียว · ถ้า MIS แจ้งครบแต่ขาด คิวจะขึ้นเตือนสีแดง
 - รายการที่ติ๊ก **"ตามมาทีหลังได้"** ในหน้า Mapping ③ (ค่าตั้งต้น: Pap smear, Mammogram)
   ไม่ต้องรอ — เริ่มใบประเมินได้เลย รายงานฉบับแรกขึ้น "รอผล"
 - แพทย์อนุมัติ **ฉบับแรก** ได้ทั้งที่ยังรอผล → เมื่อผลมาถึง (ระบบถาม MIS ทุก 60 วิ) เคสกลับเข้าแท็บ

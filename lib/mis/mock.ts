@@ -62,7 +62,7 @@ function expectedCount(pkg: string) {
 }
 
 export const mockSource: MisSource = {
-  name: "MIS (mock · จำลอง DB view)",
+  name: "MIS (mock · จำลอง)",
   async listQueue(date) {
     const rows: MisQueueRow[] = [];
     for (let txn = 1; txn <= VISITS_PER_DAY; txn++) {

@@ -1,12 +1,16 @@
+import { labResults, labStatus, queueOrder, sexOf, vitalsFromReg, type LabRow, type LabxRow } from "./misw";
 import type { MisQueueRow, MisSource } from "./types";
 
 // ============================================================
-// MIS จริง — อ่านจาก DB view บน read replica ของ รพ. (MySQL/MariaDB)
-// user ต้องมีแค่ GRANT SELECT บน 2 view นี้ — ดู README หัวข้อ "เชื่อม MIS"
-//   v_checkup_queue : vn, visit_date, txn_seq, hn, patient_name, sex, package_code,
-//                     company_code, result_ready (0/1), result_count, updated_at
-//   v_checkup_result: vn, group_name, item_name, result_value, unit, ref_range
-// ชื่อรายการ (item_name) ต้องตรงกับชื่อรายการในหน้า Mapping
+// MIS จริง — อ่านตารางของ MISW ตรง ๆ (MySQL 5.0, MyISAM, tis620) แบบอ่านอย่างเดียว
+// ควรต่อ read replica · user ต้องมีแค่ GRANT SELECT บน reg, mis, lab, labx, preord_ad, preo
+// ความหมายของแต่ละช่อง: docs/misw-data-dictionary.md (IT ยืนยันแล้ว)
+//
+// คีย์:
+//   MisQueueRow.vn  = reg.txn (running ไม่ซ้ำ — ทุกตารางสั่งเชื่อมด้วย txn)
+//   MisQueueRow.txn = reg.vn  (ลำดับลงทะเบียนในวัน "001" — ใช้เรียงคิว)
+// visit ตรวจสุขภาพ = visit ที่มีชุด order ใน preord_ad
+// ยังไม่ได้: lis (สถานะ reported), radlbl (ผลอ่าน X-ray), doc (ชื่อแพทย์), tbllu
 // ============================================================
 
 type Pool = import("mysql2/promise").Pool;
@@ -20,7 +24,10 @@ async function pool(): Promise<Pool> {
     port: Number(process.env.MIS_DB_PORT ?? 3306),
     user: process.env.MIS_DB_USER,
     password: process.env.MIS_DB_PASS,
-    database: process.env.MIS_DB_NAME,
+    database: process.env.MIS_DB_NAME ?? "mis",
+    // ตาราง MISW เป็น tis620 — ให้ server แปลงเป็น utf8 ตอนส่ง (MySQL 5.0 ไม่มี utf8mb4)
+    // ถ้าภาษาไทยเพี้ยน ลอง MIS_DB_CHARSET=TIS620_THAI_CI
+    charset: process.env.MIS_DB_CHARSET ?? "UTF8_GENERAL_CI",
     connectionLimit: 4, // จำกัด — ไม่ให้เราไปกด DB ของ รพ.
     connectTimeout: 5000,
     dateStrings: true,
@@ -28,63 +35,127 @@ async function pool(): Promise<Pool> {
   return g.__misPool;
 }
 
+async function q<T>(sql: string, params: unknown[]): Promise<T[]> {
+  const [rows] = await (await pool()).query(sql, params);
+  return rows as T[];
+}
+
+// กรองเฉพาะ visit ห้อง/ประเภทการมาที่เป็นตรวจสุขภาพ (รอรหัสจาก tbllu — ไม่ตั้ง = ไม่กรอง)
+function visitFilter(): { sql: string; params: string[] } {
+  const parts: string[] = [];
+  const params: string[] = [];
+  if (process.env.MIS_CHECKUP_COMEFOR) {
+    parts.push("r.comefor = ?");
+    params.push(process.env.MIS_CHECKUP_COMEFOR);
+  }
+  if (process.env.MIS_CHECKUP_ROOM) {
+    parts.push("r.room = ?");
+    params.push(process.env.MIS_CHECKUP_ROOM);
+  }
+  return { sql: parts.map((p) => ` AND ${p}`).join(""), params };
+}
+
+const LAB_COLS = "txn, code, name, lst, rep, date, time";
+const VITAL_COLS = "wt, under, bp, bp2, pulse, pulse2";
+
+// รายการที่มีผลแล้ว = vital signs ใน reg + แลปที่มีค่า
+function received(reg: Record<string, unknown> | undefined, labs: LabRow[]) {
+  const s = labStatus(labs);
+  const vitals = reg ? vitalsFromReg(reg).map((v) => v.item) : [];
+  return { ...s, received: [...vitals, ...s.received] };
+}
+
+async function labRows(txns: string[]): Promise<Map<string, LabRow[]>> {
+  const by = new Map<string, LabRow[]>(txns.map((t) => [t, []]));
+  if (!txns.length) return by;
+  const rows = await q<LabRow>(`SELECT ${LAB_COLS} FROM lab WHERE txn IN (?) ORDER BY ser`, [txns]);
+  for (const r of rows) by.get(String(r.txn))?.push(r);
+  return by;
+}
+
+type QueueSql = {
+  txn: number;
+  vn: string;
+  date: string;
+  time: string | null;
+  hn: string;
+  ttl: string | null;
+  name: string | null;
+  lname: string | null;
+  sex: string | null;
+  comp: string | null;
+  package_code: string | null;
+} & Record<string, unknown>;
+
 export const mysqlSource: MisSource = {
-  name: `MIS (MySQL view @ ${process.env.MIS_DB_HOST ?? "?"})`,
+  name: `MISW (MySQL @ ${process.env.MIS_DB_HOST ?? "?"})`,
+
   async listQueue(date) {
-    const [rows] = await (await pool()).query(
-      `SELECT vn, visit_date, txn_seq, hn, patient_name, sex, package_code, company_code,
-              result_ready, result_count, updated_at
-         FROM v_checkup_queue WHERE visit_date = ? ORDER BY txn_seq`,
-      [date]
+    const f = visitFilter();
+    // MySQL 5.0: ใช้ subquery แทน window function — visit หนึ่งมีได้หลายชุด เลือกชุดแรกที่สั่ง
+    const list = await q<QueueSql>(
+      `SELECT r.txn, r.vn, r.date, r.time, r.hn, r.ttl, r.name, r.lname, r.sex, m.comp,
+              r.wt, r.under, r.bp, r.bp2, r.pulse, r.pulse2,
+              (SELECT p.code FROM preord_ad a JOIN preo p ON p.txn = a.ord_ser
+                WHERE a.txn = r.txn ORDER BY a.date_ord, p.txn LIMIT 1) AS package_code
+         FROM reg r
+         LEFT JOIN mis m ON m.hn = r.hn
+        WHERE r.date = ?${f.sql}
+          AND EXISTS (SELECT 1 FROM preord_ad a WHERE a.txn = r.txn)
+        ORDER BY r.vn`,
+      [date, ...f.params]
     );
-    const list = rows as Record<string, unknown>[];
-    const received = await mysqlSource.receivedItems(list.map((r) => String(r.vn)));
-    return list.map(
-      (r): MisQueueRow => ({
-        vn: String(r.vn),
-        date: String(r.visit_date).slice(0, 10),
-        txn: Number(r.txn_seq),
-        hn: String(r.hn),
-        name: String(r.patient_name ?? ""),
-        // MISW เก็บเพศเป็นตัวอักษรไทยตัวเดียว (ช / ญ) — รองรับรูปแบบอื่นไว้ด้วย
-        sex: /^(m|1|ช|ชาย|male)$/i.test(String(r.sex ?? "").trim()) ? "ชาย" : /^(f|2|ญ|หญิง|female)$/i.test(String(r.sex ?? "").trim()) ? "หญิง" : undefined,
-        packageCode: String(r.package_code),
-        companyId: r.company_code ? String(r.company_code) : undefined,
-        resultsReady: Number(r.result_ready) === 1,
-        resultCount: Number(r.result_count ?? 0),
-        receivedItems: received[String(r.vn)] ?? [],
-        updatedAt: new Date(String(r.updated_at)).toISOString(),
-      })
-    );
+    const labs = await labRows(list.map((r) => String(r.txn)));
+    return list.map((r): MisQueueRow => {
+      const s = received(r, labs.get(String(r.txn)) ?? []);
+      const at = s.lastAt ?? `${String(r.date).slice(0, 10)} ${r.time ?? "00:00"}`;
+      return {
+        vn: String(r.txn),
+        date: String(r.date).slice(0, 10),
+        txn: queueOrder(r.vn),
+        hn: String(r.hn).trim(),
+        name: `${String(r.ttl ?? "").trim()}${String(r.name ?? "").trim()} ${String(r.lname ?? "").trim()}`.trim(),
+        sex: sexOf(r.sex),
+        packageCode: String(r.package_code ?? "").trim(),
+        companyId: r.comp?.trim() || undefined, // mis.comp = ชื่อบริษัท (ยังไม่มีตาราง master บริษัท)
+        resultsReady: s.ready,
+        resultCount: s.received.length,
+        receivedItems: s.received,
+        updatedAt: toIso(at),
+      };
+    });
   },
+
   async getResults(vn) {
-    const [rows] = await (await pool()).query(
-      `SELECT group_name, item_name, result_value, unit, ref_range
-         FROM v_checkup_result WHERE vn = ? ORDER BY group_name, item_name`,
+    const [reg] = await q<Record<string, unknown>>(
+      `SELECT txn, sex, ${VITAL_COLS} FROM reg WHERE txn = ?`,
       [vn]
     );
-    const list = rows as Record<string, unknown>[];
-    return {
-      vn,
-      items: list.map((r) => ({
-        group: String(r.group_name ?? ""),
-        item: String(r.item_name),
-        value: String(r.result_value ?? ""),
-        unit: String(r.unit ?? ""),
-        ref: String(r.ref_range ?? ""),
-        flag: "normal" as const,
-      })),
-    };
+    if (!reg) return null;
+    const sex = sexOf(reg.sex);
+    const rows = (await labRows([vn])).get(vn) ?? [];
+    const codes = [...new Set(rows.map((r) => r.code))];
+    const labx = codes.length
+      ? await q<LabxRow>(
+          "SELECT title, code, name, unit, normal, mnormal, fnormal FROM labx WHERE cancel = 0 AND title IN (?)",
+          [codes]
+        )
+      : [];
+    return { vn, items: [...vitalsFromReg(reg), ...labResults(rows, labx, sex)] };
   },
+
   async receivedItems(vns) {
-    const out: Record<string, string[]> = Object.fromEntries(vns.map((v) => [v, []]));
-    if (!vns.length) return out;
-    const [rows] = await (await pool()).query(
-      `SELECT vn, item_name FROM v_checkup_result
-        WHERE vn IN (?) AND result_value IS NOT NULL AND result_value <> ''`,
-      [vns]
-    );
-    for (const r of rows as Record<string, unknown>[]) (out[String(r.vn)] ??= []).push(String(r.item_name));
-    return out;
+    if (!vns.length) return {};
+    const labs = await labRows(vns);
+    const regs = await q<Record<string, unknown>>(`SELECT txn, ${VITAL_COLS} FROM reg WHERE txn IN (?)`, [vns]);
+    const regBy = new Map(regs.map((r) => [String(r.txn), r]));
+    return Object.fromEntries(vns.map((v) => [v, received(regBy.get(v), labs.get(v) ?? []).received]));
   },
 };
+
+// "yyyy-mm-dd HH:MM" เวลาไทย → ISO
+function toIso(local: string): string {
+  const m = /^(\d{4}-\d{2}-\d{2})\s+(\d{1,2}):(\d{2})/.exec(local);
+  if (!m) return new Date().toISOString();
+  return new Date(`${m[1]}T${m[2].padStart(2, "0")}:${m[3]}:00+07:00`).toISOString();
+}

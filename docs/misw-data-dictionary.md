@@ -239,25 +239,28 @@ mis (คนไข้)  1 ──< reg (visit)  1 ──< lab ──> labx        
 | `druga` | ประวัติแพ้ยา | กลาง |
 | `e_name` | ชื่อภาษาอังกฤษ (เมื่อ `mis.e_*` ว่าง) | ต่ำ |
 
-## 12. Query ที่จะใช้ (ร่าง)
+## 12. Query ที่ใช้ (ใช้จริงใน `lib/mis/mysql.ts`)
 
-**คิวรายวัน**
+**คิวรายวัน** (MySQL 5.0 — ใช้ subquery แทน window function)
 ```sql
-SELECT r.txn, r.vn, r.date, r.hn, r.ttl, r.name, r.lname, r.sex, r.age,
-       r.wt, r.under AS height, r.pulse, r.bp, r.w_line AS waist,
-       m.comp AS company, p.code AS package_code, p.name AS package_name
+SELECT r.txn, r.vn, r.date, r.time, r.hn, r.ttl, r.name, r.lname, r.sex, m.comp,
+       r.wt, r.under, r.bp, r.bp2, r.pulse, r.pulse2,
+       (SELECT p.code FROM preord_ad a JOIN preo p ON p.txn = a.ord_ser
+         WHERE a.txn = r.txn ORDER BY a.date_ord, p.txn LIMIT 1) AS package_code
   FROM reg r
-  JOIN mis m       ON m.hn = r.hn
-  JOIN preord_ad a ON a.txn = r.txn
-  JOIN preo p      ON p.txn = a.ord_ser
+  LEFT JOIN mis m ON m.hn = r.hn
  WHERE r.date = ?
-   /* AND r.comefor = '<รหัสตรวจสุขภาพ>'  — รอ tbllu */
+   /* AND r.comefor = ? AND r.room = ?  — ตั้งผ่าน MIS_CHECKUP_COMEFOR / MIS_CHECKUP_ROOM */
+   AND EXISTS (SELECT 1 FROM preord_ad a WHERE a.txn = r.txn)
+ ORDER BY r.vn
 ```
 
 **ผลแลป (จาก `lab` — ก่อนได้ `lis`)**
 ```sql
-SELECT l.ser, l.code, l.name, l.lst, l.rep FROM lab l WHERE l.txn = ?
--- ฝั่งเรา: แยก lst / rep ด้วย ';' แล้วจับคู่ตามลำดับ → join labx.code เพื่อเอาหน่วย + ค่าปกติ
+SELECT txn, code, name, lst, rep, date, time FROM lab WHERE txn IN (?) ORDER BY ser;
+SELECT title, code, name, unit, normal, mnormal, fnormal FROM labx WHERE cancel = 0 AND title IN (?);
+-- ฝั่งเรา (lib/mis/misw.ts): แยก lst / rep ด้วย ';' จับคู่ตามลำดับ → join labx (title = lab.code, code = รายการย่อย)
+-- ค่าปกติ: mnormal / fnormal ตามเพศ ถ้าว่างใช้ normal
 ```
 
 ## 13. คำถามที่ยังเหลือ
