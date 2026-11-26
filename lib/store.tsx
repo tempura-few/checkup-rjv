@@ -21,11 +21,11 @@ import {
   type PackageDef,
   type Transaction,
 } from "./data";
-import { DEFAULT_UNITS, applyMapping, defaultMapping, type MappingConfig } from "./mapping";
+import { DEFAULT_UNITS, applyMapping, completenessOf, defaultMapping, type MappingConfig } from "./mapping";
 import type { MisQueueRow, MisResults } from "./mis/types";
 
-const LS_KEY = "checkup_txns_v1";
-const LS_MAP_KEY = "checkup_mapping_v1";
+const LS_KEY = "checkup_txns_v3"; // v3: แพ็กเกจจริง + เกณฑ์ตามเพศ (ข้อมูลตัวอย่างเดิมถูกทิ้ง)
+const LS_MAP_KEY = "checkup_mapping_v3";
 
 // ดึงผลจาก MIS แบบสด (อ่านอย่างเดียว) — ใช้ทั้งตอนเริ่มใบประเมินและตอนเทียบก่อนแพทย์เซ็น
 export async function fetchMisResults(vn: string): Promise<MisResults> {
@@ -48,6 +48,8 @@ type Ctx = {
   startAssessment: (row: MisQueueRow) => Promise<string>;
   // แทน snapshot ด้วยค่าล่าสุดจาก MIS (เมื่อ MIS แก้ค่าก่อนแพทย์เซ็น) — ล้างการรับทราบของแพทย์
   refreshSnapshot: (id: string, live: MisResults) => void;
+  // ฉบับเพิ่มเติม: แพทย์อนุมัติผลที่ตามมาหลังเซ็นฉบับแรก
+  addAddendum: (id: string, live: MisResults, doctor: string, sign: string, note: string) => void;
   config: MappingConfig;
   setConfig: (c: MappingConfig) => void;
   masterTick: number; // เปลี่ยนทุกครั้งที่ master ถูก merge — กันหน้าอื่นแสดงค่าเก่า
@@ -101,6 +103,9 @@ export function CheckupProvider({ children }: { children: ReactNode }) {
           });
         if (!Array.isArray(cfg.companies)) cfg.companies = d.companies;
         if (!Array.isArray(cfg.packageMeta)) cfg.packageMeta = d.packageMeta;
+        cfg.items = cfg.items.map((it) =>
+          it.late === undefined ? { ...it, late: d.items.find((x) => x.key === it.key)?.late ?? false } : it
+        );
         setConfigState(cfg);
       }
     } catch {
@@ -120,7 +125,7 @@ export function CheckupProvider({ children }: { children: ReactNode }) {
     const meta = new Map(config.packageMeta.map((m) => [m.code, m]));
     const packages: PackageDef[] = PACKAGES.map((p) => {
       const m = meta.get(p.id);
-      return m ? { ...p, name: m.name, short: m.name, hasEkg: m.hasEkg } : p;
+      return m ? { ...p, name: m.name, hasEkg: m.hasEkg, price: m.price } : p;
     }).concat(
       config.packageMeta
         .filter((m) => !PACKAGES.some((p) => p.id === m.code))
@@ -223,6 +228,7 @@ export function CheckupProvider({ children }: { children: ReactNode }) {
       const live = await fetchMisResults(row.vn);
       const c = CUSTOMERS.find((x) => x.hn === row.hn);
       const companyId = row.companyId ?? c?.companyId;
+      const sex = row.sex ?? c?.gender;
       const txn: Transaction = {
         id,
         vn: row.vn,
@@ -230,14 +236,20 @@ export function CheckupProvider({ children }: { children: ReactNode }) {
         txn: row.txn,
         hn: row.hn,
         patientName: row.name,
+        sex,
         packageId: row.packageCode,
         customerType: companyId ? "บริษัท" : "บุคคล",
         companyId,
         step: "summarized",
         // นำโครงสร้าง mapping มาทาบลงบนค่าดิบจาก MIS (คำนวณ flag ตามเกณฑ์ของเรา)
-        results: applyMapping(live.items, config),
+        results: applyMapping(live.items, config, sex),
         snapshotHash: live.hash,
         snapshotAt: live.fetchedAt,
+        // รายการในแพ็กเกจที่ผลยังไม่มา (ตามมาทีหลัง) — ออกเป็นฉบับเพิ่มเติม
+        pending: (() => {
+          const c = completenessOf(row.packageCode, live.items.map((i) => i.item), config);
+          return [...c.missingRequired, ...c.missingLate].map((i) => ({ item: i.key, group: i.group }));
+        })(),
       };
       setTxns((prev) => (prev.some((t) => t.id === id) ? prev : [txn, ...prev]));
       return id;
@@ -252,13 +264,34 @@ export function CheckupProvider({ children }: { children: ReactNode }) {
           t.id === id
             ? {
                 ...t,
-                results: applyMapping(live.items, config),
+                results: applyMapping(live.items, config, t.sex),
                 snapshotHash: live.hash,
                 snapshotAt: live.fetchedAt,
+                pending: (t.pending ?? []).filter((p) => !live.items.some((i) => i.item === p.item)),
                 review: undefined, // ค่าเปลี่ยน → แพทย์ต้องรับทราบใหม่
               }
             : t
         )
+      );
+    },
+    [config, setTxns]
+  );
+
+  const addAddendum = useCallback(
+    (id: string, live: MisResults, doctor: string, sign: string, note: string) => {
+      setTxns((prev) =>
+        prev.map((t) => {
+          if (t.id !== id || !t.pending?.length) return t;
+          const want = new Set(t.pending.map((p) => p.item));
+          const results = applyMapping(live.items.filter((i) => want.has(i.item)), config, t.sex);
+          if (!results.length) return t;
+          const got = new Set(results.map((r) => r.item));
+          return {
+            ...t,
+            pending: t.pending.filter((p) => !got.has(p.item)),
+            addenda: [...(t.addenda ?? []), { at: new Date().toISOString(), doctor, sign, note, results }],
+          };
+        })
       );
     },
     [config, setTxns]
@@ -290,8 +323,8 @@ export function CheckupProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ txns, ready, advance, sign, issue, toggleCheck, saveSign, saveEkg, startAssessment, refreshSnapshot, config, setConfig, masterTick, approveReview }),
-    [txns, ready, advance, sign, issue, toggleCheck, saveSign, saveEkg, startAssessment, refreshSnapshot, config, setConfig, masterTick, approveReview]
+    () => ({ txns, ready, advance, sign, issue, toggleCheck, saveSign, saveEkg, startAssessment, refreshSnapshot, addAddendum, config, setConfig, masterTick, approveReview }),
+    [txns, ready, advance, sign, issue, toggleCheck, saveSign, saveEkg, startAssessment, refreshSnapshot, addAddendum, config, setConfig, masterTick, approveReview]
   );
 
   return <CheckupCtx.Provider value={value}>{children}</CheckupCtx.Provider>;

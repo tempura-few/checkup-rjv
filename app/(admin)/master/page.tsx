@@ -634,7 +634,7 @@ function PackagesTab({
         }}
         className="mb-3 flex gap-2"
       >
-        <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="รหัส เช่น PKG-D" className="w-28 rounded-lg border border-gray-300 px-3 py-1.5 font-mono text-sm" />
+        <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="รหัส เช่น CU-VIP" className="w-28 rounded-lg border border-gray-300 px-3 py-1.5 font-mono text-sm" />
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="ชื่อแพ็กเกจ" className="w-72 rounded-lg border border-gray-300 px-3 py-1.5 text-sm" />
         <button className="rounded-lg bg-gray-700 px-3 py-1.5 text-sm text-white hover:bg-gray-800">＋ เพิ่มแพ็กเกจ</button>
       </form>

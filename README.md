@@ -88,7 +88,7 @@ MIS_DB_PASS=...
 -- คิวตรวจสุขภาพ (ไม่มีค่าผลแลป) — ปรับ FROM/JOIN ตาม schema จริงของ MIS
 CREATE VIEW v_checkup_queue AS
 SELECT v.vn, v.visit_date, v.queue_no AS txn_seq, v.hn,
-       CONCAT(p.fname, ' ', p.lname) AS patient_name,
+       CONCAT(p.fname, ' ', p.lname) AS patient_name, p.sex,
        v.pkg_code AS package_code, v.company_code,
        (/* ผลครบตามแพ็กเกจ */ ...) AS result_ready,   -- 0/1
        (/* จำนวนกลุ่มที่ผลออกแล้ว */ ...) AS result_count,
@@ -106,13 +106,26 @@ GRANT SELECT ON mis_hosp.v_checkup_queue  TO 'report_ro'@'<ip>';
 GRANT SELECT ON mis_hosp.v_checkup_result TO 'report_ro'@'<ip>';
 ```
 
+### ผลครบหรือยัง + ผลที่ออกช้า
+
+- ระบบ**ตรวจเองว่าผลครบ**โดยเทียบรายการในแพ็กเกจ (หน้า Mapping ④) กับรายการที่ MIS มีผลแล้ว —
+  ไม่เชื่อธง `result_ready` ของ MIS อย่างเดียว · ถ้า MIS แจ้งครบแต่ขาด คิวจะขึ้นเตือนสีแดง
+- รายการที่ติ๊ก **"ตามมาทีหลังได้"** ในหน้า Mapping ③ (ค่าตั้งต้น: Pap smear, Mammogram)
+  ไม่ต้องรอ — เริ่มใบประเมินได้เลย รายงานฉบับแรกขึ้น "รอผล"
+- แพทย์อนุมัติ **ฉบับแรก** ได้ทั้งที่ยังรอผล → เมื่อผลมาถึง (ระบบถาม MIS ทุก 60 วิ) เคสกลับเข้าแท็บ
+  "รอแพทย์" พร้อมป้าย "รอแพทย์เซ็นฉบับเพิ่มเติม" → แพทย์อนุมัติ **ฉบับเพิ่มเติม** แยก (มี e-sign ของตัวเอง)
+
 ### ทดสอบด้วย MIS จำลอง
 
-MIS จำลองมีคิววันนี้ 14 ราย: TXN 1–10 ผลครบ, TXN 11–14 ผลทยอยครบทีละรายทุก 2 นาที
-จำลองว่า LIS แก้ค่าหลังเราดึงไป (dev + ADMIN เท่านั้น) เพื่อดูการบล็อกก่อนแพทย์เซ็น:
+MIS จำลองมีคิววันนี้ 14 ราย: TXN 1–10 ผลแลปครบ, TXN 11–14 ทยอยครบทีละรายทุก 2 นาที,
+**TXN 6 (Rose Gold)** รอผล Pap smear, **TXN 13** MIS แจ้งครบแต่ไม่มี Uric Acid
+ทดสอบได้ผ่าน endpoint (dev + ADMIN เท่านั้น):
 
 ```js
+// LIS แก้ค่าหลังเราดึงไป → หน้าแพทย์บล็อกการเซ็น
 fetch("/api/mis/mock-amend", { method: "POST", body: JSON.stringify({ vn: "VN20261122003" }) })
+// ผลที่ออกช้ามาถึง → ฉบับเพิ่มเติม
+fetch("/api/mis/mock-amend", { method: "POST", body: JSON.stringify({ vn: "VN20261122006", action: "arrive" }) })
 ```
 
 ## คำถามเปิด (ยังไม่มีคำตอบในโน้ต)
@@ -135,6 +148,6 @@ components/
   SignPad.tsx       กระดาษลายเซ็น e-sign (canvas เขียนด้วยเมาส์/นิ้ว → PNG)
   ReportSheet.tsx   ตัวรายงานผลตรวจ แสดง e-sign แพทย์
 app/(admin)/        หน้าเจ้าหน้าที่ (มี sidebar)
-app/api/mis/        queue + results (อ่านสด ต้อง login) · mock-amend (dev)
+app/api/mis/        queue + results + received (อ่านสด ต้อง login) · mock-amend (dev)
 docs/screens/       ภาพหน้าจอของแต่ละหน้า
 ```

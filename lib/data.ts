@@ -43,8 +43,14 @@ export type PackageDef = {
   id: string;
   name: string;
   short: string;
-  groups: string[];
+  groups: string[]; // กลุ่มที่มีรายการอยู่ในแพ็กเกจ (ใช้ทำแถว checklist)
+  items?: string[]; // รายการตรวจระดับ item — แพ็กเกจจริงเลือกบางรายการในกลุ่ม (เช่น Lipid แค่ Chol+TG)
   hasEkg: boolean;
+  price?: number;
+  ageMin?: number;
+  ageMax?: number;
+  sex?: "ชาย" | "หญิง";
+  fasting?: boolean; // ต้องงดน้ำงดอาหาร (All Day = ไม่ต้อง)
 };
 
 export type Customer = {
@@ -66,6 +72,15 @@ export type LabResult = {
   flag: "normal" | "borderline" | "abnormal";
 };
 
+export type PendingItem = { item: string; group: string };
+export type Addendum = {
+  at: string; // ISO เวลาที่แพทย์อนุมัติ
+  doctor: string;
+  sign: string; // dataURL ลายเซ็น
+  note: string;
+  results: LabResult[];
+};
+
 export type Transaction = {
   id: string; // 20261029-003-HN0001
   date: string; // yyyy-mm-dd
@@ -78,8 +93,11 @@ export type Transaction = {
   stepAt?: string; // ISO เวลาที่เข้าขั้นปัจจุบัน — ใช้คำนวณ "รอมา" ในคิวงาน
   vn?: string; // เลข visit ใน MIS — มีเฉพาะคิวที่เริ่มใบประเมินจาก MIS จริง (ข้อมูลตัวอย่างไม่มี)
   patientName?: string; // ชื่อตามที่ MIS ส่งมาตอนดึง
+  sex?: Sex; // ใช้เลือกเกณฑ์ปกติที่ต่างกันตามเพศ
   snapshotHash?: string; // hash ของค่าดิบจาก MIS ตอนดึงมาเก็บ — เทียบก่อนแพทย์เซ็น
   snapshotAt?: string; // ISO เวลาที่ดึงผลจาก MIS มาเก็บ
+  pending?: PendingItem[]; // รายการในแพ็กเกจที่ผลยังไม่ออกตอนดึง (ตามมาทีหลัง)
+  addenda?: Addendum[]; // ฉบับเพิ่มเติม — ผลที่ตามมาหลังแพทย์เซ็นฉบับแรก
   doctor?: string;
   results: LabResult[];
   checks?: Record<string, boolean>; // e-doc: checkbox ต่อกลุ่มรายการตรวจ (+ "EKG")
@@ -98,30 +116,6 @@ export const COMPANIES: Company[] = [
   { id: "C01", name: "บริษัท สยามพาณิชย์ โลจิสติกส์ จำกัด" },
   { id: "C02", name: "บริษัท ทรัพย์ไพศาล อุตสาหกรรม จำกัด" },
   { id: "C03", name: "โรงแรม ริเวอร์ไซด์ อินน์" },
-];
-
-export const PACKAGES: PackageDef[] = [
-  {
-    id: "PKG-A",
-    name: "Package A — ตรวจสุขภาพเบื้องต้น",
-    short: "A เบื้องต้น",
-    groups: ["CBC", "FBS", "UA"],
-    hasEkg: false,
-  },
-  {
-    id: "PKG-B",
-    name: "Package B — ตรวจสุขภาพมาตรฐาน",
-    short: "B มาตรฐาน",
-    groups: ["CBC", "FBS", "Lipid", "LFT", "Renal", "UA", "Urine", "CXR"],
-    hasEkg: true,
-  },
-  {
-    id: "PKG-C",
-    name: "Package C — ตรวจสุขภาพผู้บริหาร",
-    short: "C ผู้บริหาร",
-    groups: ["CBC", "FBS", "HbA1c", "Lipid", "LFT", "Renal", "UA", "Urine", "CXR", "US Abdomen"],
-    hasEkg: true,
-  },
 ];
 
 export const CUSTOMERS: Customer[] = [
@@ -146,11 +140,39 @@ export type ItemDef = {
   normal: [number, number];
   abnormalPool: [number, number][]; // ช่วงค่าผิดปกติ (สุ่มเลือก)
   text?: boolean;
+  noFlag?: boolean; // ค่าที่ไม่มีเกณฑ์ปกติ (น้ำหนัก/ส่วนสูง)
+  normalText?: string; // ข้อความผลปกติของ text item (ค่าเริ่มต้น "ปกติ")
+  // เกณฑ์เฉพาะผู้หญิง (ไม่ระบุ = ใช้เกณฑ์เดียวกับผู้ชาย)
+  refF?: string;
+  normalF?: [number, number];
+  abnormalPoolF?: [number, number][];
+  // ตำแหน่งใน MIS (ค่าตั้งต้นของหน้า Mapping) — ไม่ระบุ = lab_result / ชื่อรายการแบบ snake_case
+  mis?: { table: string; column: string };
+  late?: boolean; // ผลมักออกช้า (หลายวัน) — เริ่มใบประเมินได้โดยไม่ต้องรอ
 };
 
+export type Sex = "ชาย" | "หญิง";
+
 export const GROUP_ITEMS: Record<string, ItemDef[]> = {
+  "Vital Signs": [
+    { item: "น้ำหนัก", unit: "kg", ref: "—", normal: [48, 85], abnormalPool: [[48, 85]], noFlag: true, mis: { table: "vital_sign", column: "weight" } },
+    { item: "ส่วนสูง", unit: "cm", ref: "—", normal: [150, 180], abnormalPool: [[150, 180]], noFlag: true, mis: { table: "vital_sign", column: "height" } },
+    { item: "BMI", unit: "kg/m²", ref: "18.5–22.9", normal: [19, 22.8], abnormalPool: [[25.1, 31]], mis: { table: "vital_sign", column: "bmi" } },
+    { item: "ความดันตัวบน (SBP)", unit: "mmHg", ref: "90–139", normal: [105, 132], abnormalPool: [[142, 165]], mis: { table: "vital_sign", column: "sbp" } },
+    { item: "ความดันตัวล่าง (DBP)", unit: "mmHg", ref: "60–89", normal: [65, 85], abnormalPool: [[91, 102]], mis: { table: "vital_sign", column: "dbp" } },
+    { item: "ชีพจร", unit: "ครั้ง/นาที", ref: "60–100", normal: [64, 92], abnormalPool: [[102, 115]], mis: { table: "vital_sign", column: "pulse" } },
+  ],
+  "Physical Exam": [
+    { item: "ตรวจร่างกายโดยแพทย์", unit: "", ref: "ปกติ", normal: [0, 0], abnormalPool: [[0, 0]], text: true, mis: { table: "pe_result", column: "pe_summary" } },
+  ],
+  // ค่าจากเครื่องวิเคราะห์องค์ประกอบร่างกาย (เช่น InBody) — ต้องยืนยันรุ่นเครื่อง/ช่องข้อมูลกับ รพ.
+  "Body Composition": [
+    { item: "% ไขมันในร่างกาย", unit: "%", ref: "10–20", normal: [12, 19], abnormalPool: [[23, 30]], refF: "18–28", normalF: [20, 27], abnormalPoolF: [[31, 38]], mis: { table: "body_composition", column: "body_fat_pct" } },
+    { item: "มวลกล้ามเนื้อ", unit: "kg", ref: "—", normal: [24, 36], abnormalPool: [[24, 36]], noFlag: true, normalF: [18, 26], abnormalPoolF: [[18, 26]], mis: { table: "body_composition", column: "muscle_mass" } },
+    { item: "ไขมันในช่องท้อง (Visceral Fat)", unit: "ระดับ", ref: "1–9", normal: [3, 8], abnormalPool: [[11, 15]], mis: { table: "body_composition", column: "visceral_fat_level" } },
+  ],
   CBC: [
-    { item: "Hemoglobin", unit: "g/dL", ref: "12.5–17.0", normal: [13, 16], abnormalPool: [[10.2, 11.4]] },
+    { item: "Hemoglobin", unit: "g/dL", ref: "13.0–17.0", normal: [13.5, 16], abnormalPool: [[10.8, 12.4]], refF: "12.0–15.5", normalF: [12.4, 14.8], abnormalPoolF: [[9.8, 11.4]] },
     { item: "WBC", unit: "/µL", ref: "4,000–10,000", normal: [4800, 8500], abnormalPool: [[11200, 13500]] },
     { item: "Platelet", unit: "/µL", ref: "150,000–450,000", normal: [180000, 380000], abnormalPool: [[128000, 145000]] },
   ],
@@ -163,19 +185,32 @@ export const GROUP_ITEMS: Record<string, ItemDef[]> = {
   Lipid: [
     { item: "Total Cholesterol", unit: "mg/dL", ref: "< 200", normal: [150, 195], abnormalPool: [[208, 245]] },
     { item: "Triglyceride", unit: "mg/dL", ref: "< 150", normal: [90, 140], abnormalPool: [[165, 240]] },
-    { item: "HDL", unit: "mg/dL", ref: "> 40", normal: [45, 65], abnormalPool: [[30, 37]] },
+    { item: "HDL", unit: "mg/dL", ref: "> 40", normal: [45, 65], abnormalPool: [[30, 37]], refF: "> 50", normalF: [53, 72], abnormalPoolF: [[36, 46]] },
     { item: "LDL", unit: "mg/dL", ref: "< 130", normal: [90, 125], abnormalPool: [[140, 175]] },
   ],
   LFT: [
     { item: "SGOT (AST)", unit: "U/L", ref: "5–40", normal: [18, 34], abnormalPool: [[45, 72]] },
     { item: "SGPT (ALT)", unit: "U/L", ref: "5–40", normal: [16, 35], abnormalPool: [[48, 86]] },
+    { item: "ALP", unit: "U/L", ref: "40–129", normal: [55, 110], abnormalPool: [[140, 190]] },
+    { item: "Total Protein", unit: "g/dL", ref: "6.4–8.3", normal: [6.7, 8.0], abnormalPool: [[5.6, 6.1]] },
+    { item: "Albumin", unit: "g/dL", ref: "3.5–5.2", normal: [3.9, 4.9], abnormalPool: [[3.0, 3.3]] },
+    { item: "Globulin", unit: "g/dL", ref: "2.0–3.5", normal: [2.4, 3.3], abnormalPool: [[3.7, 4.3]] },
   ],
   Renal: [
     { item: "BUN", unit: "mg/dL", ref: "7–20", normal: [10, 17], abnormalPool: [[22, 30]] },
-    { item: "Creatinine", unit: "mg/dL", ref: "0.7–1.3", normal: [0.8, 1.2], abnormalPool: [[1.4, 1.8]] },
+    { item: "Creatinine", unit: "mg/dL", ref: "0.7–1.3", normal: [0.8, 1.2], abnormalPool: [[1.4, 1.8]], refF: "0.5–1.1", normalF: [0.6, 1.0], abnormalPoolF: [[1.2, 1.6]] },
+    { item: "eGFR", unit: "mL/min/1.73m²", ref: "> 90", normal: [92, 118], abnormalPool: [[55, 75]] },
+  ],
+  Thyroid: [
+    { item: "TSH", unit: "µIU/mL", ref: "0.27–4.2", normal: [0.8, 3.5], abnormalPool: [[5.1, 8.4]] },
+  ],
+  "Tumor Marker": [
+    { item: "PSA", unit: "ng/mL", ref: "< 4", normal: [0.4, 2.8], abnormalPool: [[4.6, 9]] },
+    { item: "CEA", unit: "ng/mL", ref: "< 5", normal: [0.8, 3.5], abnormalPool: [[5.6, 9]] },
+    { item: "AFP", unit: "ng/mL", ref: "< 7", normal: [1, 5], abnormalPool: [[8.5, 15]] },
   ],
   UA: [
-    { item: "Uric Acid", unit: "mg/dL", ref: "3.5–7.0", normal: [4.2, 6.5], abnormalPool: [[7.4, 8.9]] },
+    { item: "Uric Acid", unit: "mg/dL", ref: "3.5–7.2", normal: [4.2, 6.5], abnormalPool: [[7.6, 8.9]], refF: "2.6–6.0", normalF: [3.0, 5.4], abnormalPoolF: [[6.4, 8.0]] },
   ],
   Urine: [
     { item: "Urinalysis", unit: "", ref: "ปกติ", normal: [0, 0], abnormalPool: [[0, 0]], text: true },
@@ -184,14 +219,77 @@ export const GROUP_ITEMS: Record<string, ItemDef[]> = {
     { item: "Chest X-Ray", unit: "", ref: "ปกติ", normal: [0, 0], abnormalPool: [[0, 0]], text: true },
   ],
   "US Abdomen": [
-    { item: "Ultrasound ช่องท้อง", unit: "", ref: "ปกติ", normal: [0, 0], abnormalPool: [[0, 0]], text: true },
+    { item: "Ultrasound ช่องท้อง", unit: "", ref: "ปกติ", normal: [0, 0], abnormalPool: [[0, 0]], text: true, normalText: "ไม่พบรอยโรคผิดปกติ", mis: { table: "order_result_text", column: "us_abdomen" } },
+  ],
+  Mammogram: [
+    { item: "Mammogram", unit: "", ref: "ปกติ", normal: [0, 0], abnormalPool: [[0, 0]], text: true, normalText: "BI-RADS 1 — ปกติ", late: true },
+  ],
+  "Pap Smear": [
+    { item: "ตรวจคัดกรองมะเร็งปากมดลูก", unit: "", ref: "ปกติ", normal: [0, 0], abnormalPool: [[0, 0]], text: true, normalText: "NILM — ไม่พบเซลล์ผิดปกติ", late: true, mis: { table: "order_result_text", column: "pap_smear" } },
   ],
 };
 
+// ============================================================
+// แพ็กเกจตรวจสุขภาพประจำปี 2569 — จากเว็บไซต์ รพ.ราชเวช เชียงใหม่
+// รหัส (CU-…) ตั้งขึ้นเอง — ต้องเปลี่ยนเป็นรหัสแพ็กเกจจริงใน MIS
+// "ค่าบ่งชี้มะเร็งลำไส้ใหญ่/ตับ" สันนิษฐานว่าเป็น CEA/AFP — ต้องยืนยันกับแลป
+// ============================================================
+const BODY_COMP = ["% ไขมันในร่างกาย", "มวลกล้ามเนื้อ", "ไขมันในช่องท้อง (Visceral Fat)"];
+const VITALS = ["น้ำหนัก", "ส่วนสูง", "BMI", "ความดันตัวบน (SBP)", "ความดันตัวล่าง (DBP)", "ชีพจร"];
+const PKG_STANDARD = [
+  "ตรวจร่างกายโดยแพทย์", ...VITALS, "Chest X-Ray", "Urinalysis",
+  "Hemoglobin", "WBC", "Platelet", "Fasting Blood Sugar", "Total Cholesterol", "Triglyceride",
+  "Creatinine", "SGPT (ALT)",
+];
+const PKG_SILVER = [
+  ...PKG_STANDARD, ...BODY_COMP, "HDL", "LDL", "Uric Acid", "BUN", "SGOT (AST)", "ALP",
+];
+const LIVER_PROTEIN = ["Total Protein", "Albumin", "Globulin"];
+const PKG_GOLD = [...PKG_SILVER, ...LIVER_PROTEIN, "PSA", "CEA", "AFP"];
+const PKG_PLATINUM = [...PKG_GOLD, "Ultrasound ช่องท้อง"];
+const PKG_ROSE_GOLD = [...PKG_SILVER, ...LIVER_PROTEIN, "Ultrasound ช่องท้อง", "ตรวจคัดกรองมะเร็งปากมดลูก", "CEA", "AFP"];
+const PKG_DIAMOND = [...PKG_ROSE_GOLD, "Mammogram"];
+const PKG_ALL_DAY = [
+  "ตรวจร่างกายโดยแพทย์", ...VITALS, "Chest X-Ray", "Urinalysis", "Uric Acid",
+  "Hemoglobin", "WBC", "Platelet", "HbA1c", "Total Cholesterol", "LDL", "HDL", "TSH",
+  "SGOT (AST)", "SGPT (ALT)", "Creatinine", "eGFR", ...BODY_COMP,
+];
+
+// กลุ่มของแพ็กเกจ = กลุ่มที่มีรายการอยู่ (เรียงตามลำดับใน GROUP_ITEMS)
+function groupsOfItems(items: string[]): string[] {
+  return Object.keys(GROUP_ITEMS).filter((g) => GROUP_ITEMS[g].some((d) => items.includes(d.item)));
+}
+function pkg(def: Omit<PackageDef, "groups"> & { items: string[] }): PackageDef {
+  return { ...def, groups: groupsOfItems(def.items) };
+}
+
+export const PACKAGES: PackageDef[] = [
+  pkg({ id: "CU-STANDARD", name: "Standard (12 รายการ)", short: "Standard", items: PKG_STANDARD, hasEkg: false, price: 1290, ageMin: 18, ageMax: 30, fasting: true }),
+  pkg({ id: "CU-SILVER", name: "Silver (20 รายการ)", short: "Silver", items: PKG_SILVER, hasEkg: true, price: 1790, ageMin: 31, ageMax: 40, fasting: true }),
+  pkg({ id: "CU-GOLD", name: "Gold (26 รายการ) — ชาย 40+", short: "Gold", items: PKG_GOLD, hasEkg: true, price: 3290, ageMin: 40, sex: "ชาย", fasting: true }),
+  pkg({ id: "CU-PLATINUM", name: "Platinum (27 รายการ) — ชาย 40+", short: "Platinum", items: PKG_PLATINUM, hasEkg: true, price: 5790, ageMin: 40, sex: "ชาย", fasting: true }),
+  pkg({ id: "CU-ROSEGOLD", name: "Rose Gold (27 รายการ) — หญิง 40+", short: "Rose Gold", items: PKG_ROSE_GOLD, hasEkg: true, price: 5990, ageMin: 40, sex: "หญิง", fasting: true }),
+  pkg({ id: "CU-DIAMOND", name: "Diamond (28 รายการ) — หญิง 40+", short: "Diamond", items: PKG_DIAMOND, hasEkg: true, price: 7590, ageMin: 40, sex: "หญิง", fasting: true }),
+  pkg({ id: "CU-ALLDAY", name: "All Day (17 รายการ) — ไม่ต้องงดอาหาร", short: "All Day", items: PKG_ALL_DAY, hasEkg: true, price: 2450, fasting: false }),
+];
+
+// แพ็กเกจที่เหมาะกับอายุ/เพศ — ใช้สร้างข้อมูลตัวอย่าง
+export function suggestPackage(c: { age: number; gender: "ชาย" | "หญิง" }): string {
+  if (c.age <= 30) return "CU-STANDARD";
+  if (c.age <= 40) return "CU-SILVER";
+  if (c.gender === "ชาย") return c.age >= 55 ? "CU-PLATINUM" : "CU-GOLD";
+  return c.age >= 48 ? "CU-DIAMOND" : "CU-ROSEGOLD";
+}
+
+
+// ข้อความผลผิดปกติตัวอย่าง (key = กลุ่ม)
 const ABNORMAL_TEXT: Record<string, string> = {
-  Urinalysis: "พบโปรตีนในปัสสาวะเล็กน้อย",
-  "Chest X-Ray": "ปอดปกติ ไม่พบรอยโรคผิดปกติ", // X-ray ให้ปกติตลอดเพื่อความง่าย
+  Urine: "พบโปรตีนในปัสสาวะเล็กน้อย",
+  CXR: "พบเงาหินปูนที่ขั้วปอดขวา ไม่มีนัยสำคัญ",
   "US Abdomen": "พบไขมันเกาะตับระดับเล็กน้อย (Fatty liver stage I)",
+  "Physical Exam": "ต่อมทอนซิลโตเล็กน้อย",
+  Mammogram: "BI-RADS 3 — น่าจะไม่ร้ายแรง แนะนำติดตาม 6 เดือน",
+  "Pap Smear": "ASC-US — แนะนำตรวจ HPV เพิ่มเติม",
 };
 
 // seeded pseudo-random จาก string (ค่าคงที่ตาม HN+TXN — ไม่เปลี่ยนทุกครั้งที่ render)
@@ -216,18 +314,27 @@ function mulberry32(a: number) {
 export function generateResults(
   seedKey: string,
   packageId: string,
-  groupsOverride?: string[]
+  groupsOverride?: string[],
+  sex?: Sex
 ): LabResult[] {
   const pkg = PACKAGES.find((p) => p.id === packageId);
   const groups = groupsOverride ?? pkg?.groups ?? [];
+  const only = groupsOverride ? null : pkg?.items ? new Set(pkg.items) : null;
   const rnd = mulberry32(hashSeed(seedKey));
   const out: LabResult[] = [];
   for (const group of groups) {
-    for (const def of GROUP_ITEMS[group]) {
+    for (const def of GROUP_ITEMS[group] ?? []) {
+      if (only && !only.has(def.item)) continue;
+      const f = sex === "หญิง";
+      const normal = (f && def.normalF) || def.normal;
+      const pool = (f && def.abnormalPoolF) || def.abnormalPool;
+      const ref = (f && def.refF) || def.ref;
       // โอกาสผิดปกติ ~12% ต่อรายการ (text item บางกลุ่มเจาะจง)
       let flag: LabResult["flag"] = "normal";
       if (def.text) {
         flag = group === "US Abdomen" && rnd() < 0.5 ? "abnormal" : rnd() < 0.08 ? "abnormal" : "normal";
+      } else if (def.noFlag) {
+        flag = "normal";
       } else if (rnd() < 0.12) {
         flag = "abnormal";
       } else if (rnd() < 0.06) {
@@ -236,18 +343,18 @@ export function generateResults(
 
       let value: string;
       if (def.text) {
-        value = flag === "abnormal" ? ABNORMAL_TEXT[group] ?? "ผิดปกติ" : group === "US Abdomen" ? "ไม่พบรอยโรคผิดปกติ" : "ปกติ";
+        value = flag === "abnormal" ? ABNORMAL_TEXT[group] ?? "ผิดปกติ" : def.normalText ?? "ปกติ";
       } else if (flag === "abnormal") {
-        const [lo, hi] = def.abnormalPool[Math.floor(rnd() * def.abnormalPool.length)];
+        const [lo, hi] = pool[Math.floor(rnd() * pool.length)];
         value = fmtNum(lo + rnd() * (hi - lo), def);
       } else if (flag === "borderline") {
-        const v = def.normal[1] * 1.03;
+        const v = normal[1] * 1.03;
         value = fmtNum(v, def);
       } else {
-        const [lo, hi] = def.normal;
+        const [lo, hi] = normal;
         value = fmtNum(lo + rnd() * (hi - lo), def);
       }
-      out.push({ group, item: def.item, value, unit: def.unit, ref: def.ref, flag });
+      out.push({ group, item: def.item, value, unit: def.unit, ref, flag });
     }
   }
   return out;
@@ -311,39 +418,42 @@ function seed(
     companyId: c.companyId,
     step,
     doctor,
-    results: generateResults(txnId(date, txn, hn), packageId),
+    sex: c.gender,
+    results: generateResults(txnId(date, txn, hn), packageId, undefined, c.gender),
     signDoctor: doctor ? mockSignature(doctor) : undefined,
   };
 }
 
+const pkgFor = (hn: string) => suggestPackage(CUSTOMERS.find((c) => c.hn === hn)!);
+
 export const SEED_TRANSACTIONS: Transaction[] = [
   // วันนี้ — คิวเข้ามาตามลำดับ TXN
-  seed(TODAY, 1, "HN0001", "PKG-B", "issued", "นพ. ศักดา เรืองฤทธิ์"),
-  seed(TODAY, 2, "HN0002", "PKG-B", "signed", "นพ. ศักดา เรืองฤทธิ์"),
+  seed(TODAY, 1, "HN0001", pkgFor("HN0001"), "issued", "นพ. ศักดา เรืองฤทธิ์"),
+  seed(TODAY, 2, "HN0002", pkgFor("HN0002"), "signed", "นพ. ศักดา เรืองฤทธิ์"),
   // ตัวอย่าง "รอหมอ e-sign": เจ้าหน้าที่เช็ค e-doc และเซ็นแล้ว รอแพทย์
   {
-    ...seed(TODAY, 3, "HN0009", "PKG-C", "checklist"),
+    ...seed(TODAY, 3, "HN0009", pkgFor("HN0009"), "checklist"),
     checks: { CBC: true, FBS: true, HbA1c: true, Lipid: true, LFT: true, Renal: true, EKG: true },
     signStaff: mockSignature("สมศรี เจ้าหน้าที่ LAB"),
   },
-  seed(TODAY, 4, "HN0003", "PKG-B", "summarized"),
-  seed(TODAY, 5, "HN0004", "PKG-A", "summarized"),
-  seed(TODAY, 6, "HN0010", "PKG-B", "pulled"),
-  seed(TODAY, 7, "HN0005", "PKG-C", "registered"),
-  seed(TODAY, 8, "HN0011", "PKG-A", "registered"),
+  seed(TODAY, 4, "HN0003", pkgFor("HN0003"), "summarized"),
+  seed(TODAY, 5, "HN0004", pkgFor("HN0004"), "summarized"),
+  seed(TODAY, 6, "HN0010", pkgFor("HN0010"), "pulled"),
+  seed(TODAY, 7, "HN0005", pkgFor("HN0005"), "registered"),
+  seed(TODAY, 8, "HN0011", pkgFor("HN0011"), "registered"),
   // ย้อนหลัง — บริษัท C01 (report ย้อนหลัง)
-  seed("2026-09-15", 1, "HN0001", "PKG-B", "issued", "นพ. ประเสริฐ วงศ์ดี"),
-  seed("2026-09-15", 2, "HN0002", "PKG-B", "issued", "นพ. ประเสริฐ วงศ์ดี"),
-  seed("2026-09-15", 3, "HN0003", "PKG-A", "issued", "นพ. ประเสริฐ วงศ์ดี"),
+  seed("2026-09-15", 1, "HN0001", pkgFor("HN0001"), "issued", "นพ. ประเสริฐ วงศ์ดี"),
+  seed("2026-09-15", 2, "HN0002", pkgFor("HN0002"), "issued", "นพ. ประเสริฐ วงศ์ดี"),
+  seed("2026-09-15", 3, "HN0003", pkgFor("HN0003"), "issued", "นพ. ประเสริฐ วงศ์ดี"),
   // ย้อนหลัง — บริษัท C02
-  seed("2026-09-22", 1, "HN0004", "PKG-B", "issued", "นพ. ศักดา เรืองฤทธิ์"),
-  seed("2026-09-22", 2, "HN0005", "PKG-C", "issued", "นพ. ศักดา เรืองฤทธิ์"),
-  seed("2026-09-22", 3, "HN0006", "PKG-B", "issued", "นพ. ศักดา เรืองฤทธิ์"),
+  seed("2026-09-22", 1, "HN0004", pkgFor("HN0004"), "issued", "นพ. ศักดา เรืองฤทธิ์"),
+  seed("2026-09-22", 2, "HN0005", pkgFor("HN0005"), "issued", "นพ. ศักดา เรืองฤทธิ์"),
+  seed("2026-09-22", 3, "HN0006", pkgFor("HN0006"), "issued", "นพ. ศักดา เรืองฤทธิ์"),
   // ย้อนหลัง — โรงแรม C03 + บุคคล
-  seed("2026-10-08", 1, "HN0007", "PKG-C", "issued", "นพ. ประเสริฐ วงศ์ดี"),
-  seed("2026-10-08", 2, "HN0008", "PKG-A", "issued", "นพ. ประเสริฐ วงศ์ดี"),
-  seed("2026-08-20", 1, "HN0009", "PKG-B", "issued", "นพ. ศักดา เรืองฤทธิ์"),
-  seed("2026-08-20", 2, "HN0010", "PKG-A", "issued", "นพ. ศักดา เรืองฤทธิ์"),
+  seed("2026-10-08", 1, "HN0007", pkgFor("HN0007"), "issued", "นพ. ประเสริฐ วงศ์ดี"),
+  seed("2026-10-08", 2, "HN0008", pkgFor("HN0008"), "issued", "นพ. ประเสริฐ วงศ์ดี"),
+  seed("2026-08-20", 1, "HN0009", pkgFor("HN0009"), "issued", "นพ. ศักดา เรืองฤทธิ์"),
+  seed("2026-08-20", 2, "HN0010", pkgFor("HN0010"), "issued", "นพ. ศักดา เรืองฤทธิ์"),
 ];
 
 export function customerOf(hn: string): Customer {

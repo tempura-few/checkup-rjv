@@ -12,6 +12,7 @@ import {
 } from "@/lib/data";
 import { fetchMisResults, useCheckup } from "@/lib/store";
 import type { MisResults } from "@/lib/mis/types";
+import { applyMapping } from "@/lib/mapping";
 
 // ผลการเทียบ snapshot ของเรากับค่าใน MIS ตอนนี้ (ก่อนแพทย์เซ็น)
 type Verify =
@@ -41,7 +42,7 @@ export default function ReviewPage() {
 
 function ReviewInner() {
   const params = useParams<{ id: string }>();
-  const { txns, approveReview, refreshSnapshot } = useCheckup();
+  const { txns, approveReview, refreshSnapshot, addAddendum, config } = useCheckup();
   const t = txns.find((x) => x.id === params.id);
 
   const [acks, setAcks] = useState<Record<string, boolean>>(t?.review?.acks ?? {});
@@ -85,6 +86,38 @@ function ReviewInner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- ตรวจใหม่เมื่อ snapshot เปลี่ยนเท่านั้น
   }, [verifyKey]);
   const v = verify && verify.key === verifyKey ? verify.v : null;
+
+  // ฉบับเพิ่มเติม: เซ็นฉบับแรกแล้ว แต่ยังมีรายการรอผล — ดึงผลที่ตามมาจาก MIS มาให้แพทย์อนุมัติ
+  const addendumKey =
+    t?.vn && ["signed", "issued"].includes(t.step) && t.pending?.length ? `${t.vn}:${t.pending.map((p) => p.item).join("|")}` : null;
+  const [addLive, setAddLive] = useState<{ key: string; live: MisResults | null; error?: string } | null>(null);
+  const [addAcks, setAddAcks] = useState<Record<string, boolean>>({});
+  const [addNote, setAddNote] = useState("");
+  const [addDone, setAddDone] = useState(false);
+  useEffect(() => {
+    if (!addendumKey || !t?.vn) return;
+    const vn = t.vn;
+    const h = setTimeout(async () => {
+      try {
+        setAddLive({ key: addendumKey, live: await fetchMisResults(vn) });
+      } catch (e) {
+        setAddLive({ key: addendumKey, live: null, error: e instanceof Error ? e.message : String(e) });
+      }
+    }, 0);
+    return () => clearTimeout(h);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- โหลดใหม่เมื่อรายการที่รอเปลี่ยนเท่านั้น
+  }, [addendumKey]);
+  const addState = addLive && addLive.key === addendumKey ? addLive : null;
+  const addResults =
+    addState?.live && t?.pending
+      ? applyMapping(
+          addState.live.items.filter((i) => t.pending!.some((p) => p.item === i.item)),
+          config,
+          t.sex
+        )
+      : [];
+  const addAttention = addResults.filter((r) => r.flag !== "normal");
+  const addAcksDone = addAttention.every((r) => addAcks[r.item]);
   const verifying = !!verifyKey && !v;
   const misChanged = v?.state === "changed";
 
@@ -102,6 +135,7 @@ function ReviewInner() {
   const pkg = packageOf(t.packageId);
   const approved = ["signed", "issued"].includes(t.step);
   const canApprove = t.step === "checklist";
+  const pendingItems = t.pending ?? [];
 
   // เคสถัดไปที่รอแพทย์ — ลำดับเดียวกับแท็บ "รอแพทย์" (ผิดปกติมากก่อน แล้วมาก่อนทำก่อน)
   const abn = (x: typeof t) => x.results.filter((r) => r.flag === "abnormal").length;
@@ -117,6 +151,14 @@ function ReviewInner() {
     if (latest?.state === "changed") return;
     approveReview(t.id, { acks, note }, sessionDoc, signUrl);
     setDone(true);
+  }
+
+  function approveAddendum() {
+    if (!t || !addState?.live || !sessionDoc || !signUrl || !addResults.length || !addAcksDone) return;
+    addAddendum(t.id, addState.live, sessionDoc, signUrl, addNote);
+    setAddDone(true);
+    setAddAcks({});
+    setAddNote("");
   }
 
   function useLatest() {
@@ -197,7 +239,11 @@ function ReviewInner() {
       )}
       {v?.state === "changed" && (
         <div className="no-print mb-4 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800">
-          <div className="font-semibold">⛔ ค่าใน MIS เปลี่ยนหลังจากดึงมาทำใบประเมิน — ยังอนุมัติไม่ได้</div>
+          <div className="font-semibold">
+            {v.diffs.every((d) => d.ours === "—")
+              ? "📥 มีผลตามมาเพิ่มใน MIS หลังจากดึงมาทำใบประเมิน — ดึงเข้ามาก่อนอนุมัติ"
+              : "⛔ ค่าใน MIS เปลี่ยนหลังจากดึงมาทำใบประเมิน — ยังอนุมัติไม่ได้"}
+          </div>
           <table className="mt-2 text-xs">
             <thead className="text-red-600">
               <tr>
@@ -233,6 +279,12 @@ function ReviewInner() {
           >
             🔐 login แพทย์
           </Link>
+        </div>
+      )}
+      {canApprove && pendingItems.length > 0 && (
+        <div className="no-print mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          ⏳ ยังรอผล: <b>{pendingItems.map((p) => p.item).join(", ")}</b> — อนุมัติตอนนี้จะเป็น
+          <b> ฉบับแรก</b> (รายงานระบุ “รอผล”) เมื่อผลมาครบ ระบบจะให้อนุมัติ <b>ฉบับเพิ่มเติม</b> แยกอีกครั้ง
         </div>
       )}
       {canApprove && sessionDoc && !done && (
@@ -295,6 +347,15 @@ function ReviewInner() {
                 )}
               </tr>
             ))}
+            {pendingItems.map((p) => (
+              <tr key={`pending-${p.item}`} className="border-t border-gray-50">
+                <td className="px-3 py-1.5 text-xs text-gray-500">{p.group}</td>
+                <td className="px-2 py-1.5">{p.item}</td>
+                <td colSpan={canApprove ? 4 : 3} className="px-2 py-1.5 text-xs italic text-amber-700">
+                  รอผล
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
         {canApprove && (
@@ -308,6 +369,114 @@ function ReviewInner() {
           </div>
         )}
       </section>
+
+      {/* ฉบับเพิ่มเติมที่อนุมัติแล้ว */}
+      {(t.addenda ?? []).map((a, i) => (
+        <section key={a.at} className="mt-4 rounded-xl border border-violet-200 bg-white p-5">
+          <h2 className="mb-2 text-sm font-semibold text-violet-900">
+            ✓ ฉบับเพิ่มเติม (ฉบับที่ {i + 2}) — อนุมัติโดย {a.doctor} · {new Date(a.at).toLocaleString("th-TH")}
+          </h2>
+          <ul className="text-sm text-gray-700">
+            {a.results.map((r) => (
+              <li key={r.item}>
+                {r.item}: <span className={`font-mono ${r.flag === "abnormal" ? "font-bold text-red-600" : ""}`}>{r.value}</span>
+                <FlagTag flag={r.flag} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+
+      {/* อนุมัติฉบับเพิ่มเติม — ผลที่ตามมาหลังเซ็นฉบับแรก */}
+      {addendumKey && (
+        <section className="no-print mt-4 rounded-xl border-2 border-violet-300 bg-violet-50/40 p-5">
+          <h2 className="text-sm font-semibold text-violet-900">ฉบับเพิ่มเติม — ผลที่ตามมาหลังอนุมัติฉบับแรก</h2>
+          {addDone && (
+            <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+              ✓ อนุมัติฉบับเพิ่มเติมแล้ว — รายงานแสดงผลใหม่พร้อมลายเซ็น
+            </div>
+          )}
+          {!addState && <p className="mt-2 text-xs text-gray-500">⟳ กำลังตรวจผลใน MIS…</p>}
+          {addState?.error && <p className="mt-2 text-xs text-red-600">⚠️ ดึงผลจาก MIS ไม่ได้: {addState.error}</p>}
+          {addState?.live && addResults.length === 0 && (
+            <p className="mt-2 text-sm text-gray-600">
+              ⏳ ยังไม่มีผล {pendingItems.map((p) => p.item).join(", ")} ใน MIS — ระบบจะแจ้งในคิวงานเมื่อผลมา
+            </p>
+          )}
+          {addResults.length > 0 && (
+            <>
+              <table className="mt-3 w-full text-sm">
+                <thead className="bg-white text-left text-xs text-gray-500">
+                  <tr>
+                    <th className="px-3 py-1.5">รายการ</th>
+                    <th className="px-2 py-1.5">ผล</th>
+                    <th className="px-2 py-1.5">ค่าอ้างอิง</th>
+                    <th className="px-2 py-1.5">แพทย์รับทราบ</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {addResults.map((r) => (
+                    <tr key={r.item} className={`border-t border-violet-100 ${r.flag === "abnormal" ? "bg-red-50/60" : ""}`}>
+                      <td className="px-3 py-1.5">
+                        {r.item}
+                        <FlagTag flag={r.flag} />
+                      </td>
+                      <td className={`px-2 py-1.5 font-mono ${r.flag === "abnormal" ? "font-bold text-red-600" : ""}`}>{r.value}</td>
+                      <td className="px-2 py-1.5 text-xs text-gray-600">{r.ref}</td>
+                      <td className="px-2 py-1.5 text-center">
+                        {r.flag !== "normal" ? (
+                          <input
+                            type="checkbox"
+                            checked={!!addAcks[r.item]}
+                            disabled={!sessionDoc}
+                            onChange={() => setAddAcks((a) => ({ ...a, [r.item]: !a[r.item] }))}
+                            className="h-4 w-4 accent-violet-700 disabled:opacity-40"
+                            aria-label={`รับทราบ ${r.item} (ฉบับเพิ่มเติม)`}
+                          />
+                        ) : (
+                          <span className="text-[10px] text-gray-300">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {pendingItems.length > addResults.length && (
+                <p className="mt-2 text-xs text-amber-700">
+                  ยังรอ: {pendingItems.filter((p) => !addResults.some((r) => r.item === p.item)).map((p) => p.item).join(", ")}
+                  {" "}— จะออกเป็นฉบับถัดไป
+                </p>
+              )}
+              <textarea
+                value={addNote}
+                onChange={(e) => setAddNote(e.target.value)}
+                disabled={!sessionDoc}
+                rows={2}
+                placeholder="ความเห็นแพทย์สำหรับฉบับเพิ่มเติม (พิมพ์ลงรายงาน)"
+                className="mt-3 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm disabled:bg-gray-50"
+              />
+              <div className="mt-2 flex items-center justify-between gap-3">
+                <span className="text-xs text-gray-500">
+                  {!sessionDoc
+                    ? "ต้อง login ด้วยบัญชีแพทย์"
+                    : !signUrl
+                      ? "ยังไม่มีลายเซ็นของแพทย์ใน Master Data"
+                      : !addAcksDone
+                        ? "ต้องรับทราบรายการผิดปกติครบก่อน"
+                        : `ลงชื่อในนาม ${sessionDoc}`}
+                </span>
+                <button
+                  onClick={approveAddendum}
+                  disabled={!sessionDoc || !signUrl || !addAcksDone}
+                  className="rounded-lg bg-violet-700 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-800 disabled:bg-gray-300"
+                >
+                  ✓ อนุมัติฉบับเพิ่มเติม (e-sign)
+                </button>
+              </div>
+            </>
+          )}
+        </section>
+      )}
 
       {/* ภาพ EKG ที่เจ้าหน้าที่แนบ — แพทย์ดูเพื่อแปลผล */}
       {pkg.hasEkg && (
@@ -397,7 +566,7 @@ function ReviewInner() {
                 disabled={!acksDone || !signUrl || !sessionDoc || misChanged || verifying}
                 className="rounded-lg bg-violet-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-violet-800 disabled:bg-gray-300"
               >
-                ✓ อนุมัติผลตรวจ (e-sign)
+                {pendingItems.length > 0 ? "✓ อนุมัติฉบับแรก (e-sign)" : "✓ อนุมัติผลตรวจ (e-sign)"}
               </button>
             )}
             {!approved && (

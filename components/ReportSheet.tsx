@@ -11,7 +11,8 @@ import { FlagTag } from "./StepBadge";
 export default function ReportSheet({ t, draft }: { t: Transaction; draft?: boolean }) {
   const c = customerOf(t.hn);
   const pkg = packageOf(t.packageId);
-  const groups = [...new Set(t.results.map((r) => r.group))];
+  const pending = t.pending ?? [];
+  const groups = [...new Set([...t.results.map((r) => r.group), ...pending.map((p) => p.group)])];
   const abn = t.results.filter((r) => r.flag !== "normal");
 
   return (
@@ -111,10 +112,25 @@ export default function ReportSheet({ t, draft }: { t: Transaction; draft?: bool
                       </td>
                     </tr>
                   ))}
+                {pending
+                  .filter((p) => p.group === g)
+                  .map((p) => (
+                    <tr key={`pending-${p.item}`}>
+                      <td className="border border-gray-300 px-2 py-1">{p.item}</td>
+                      <td colSpan={3} className="border border-gray-300 px-2 py-1 text-xs italic text-amber-700">
+                        รอผล — จะแจ้งในฉบับเพิ่มเติม
+                      </td>
+                    </tr>
+                  ))}
               </Fragment>
             ))}
           </tbody>
         </table>
+        {pending.length > 0 && (
+          <p className="mt-1 text-[11px] text-amber-700">
+            * ฉบับนี้ยังไม่รวมผล {pending.map((p) => p.item).join(", ")} — โรงพยาบาลจะออกฉบับเพิ่มเติมเมื่อผลออก
+          </p>
+        )}
       </section>
 
       {/* EKG — ไฟล์ภาพจริงที่เจ้าหน้าที่แนบจากเครื่องตรวจ */}
@@ -138,6 +154,48 @@ export default function ReportSheet({ t, draft }: { t: Transaction; draft?: bool
           )}
         </section>
       )}
+
+      {/* ฉบับเพิ่มเติม — ผลที่ตามมาหลังแพทย์เซ็นฉบับแรก แต่ละฉบับมี e-sign ของตัวเอง */}
+      {(t.addenda ?? []).map((a, i) => (
+        <section key={a.at} className="mt-5 rounded-lg border border-violet-200 p-3">
+          <h2 className="mb-2 flex items-baseline justify-between text-sm font-bold text-violet-900">
+            <span>ผลเพิ่มเติม — ฉบับที่ {i + 2}</span>
+            <span className="text-xs font-normal text-gray-500">
+              อนุมัติ {new Date(a.at).toLocaleString("th-TH")}
+            </span>
+          </h2>
+          <table className="w-full border border-gray-300 text-sm">
+            <tbody>
+              {a.results.map((r) => (
+                <tr key={r.item} className={r.flag === "abnormal" ? "bg-red-50/70" : ""}>
+                  <td className="border border-gray-300 px-2 py-1">
+                    {r.item}
+                    <FlagTag flag={r.flag} />
+                  </td>
+                  <td className={`w-56 border border-gray-300 px-2 py-1 font-mono ${r.flag === "abnormal" ? "font-bold text-red-600" : ""}`}>
+                    {r.value}
+                  </td>
+                  <td className="w-20 border border-gray-300 px-2 py-1 text-xs text-gray-500">{r.unit}</td>
+                  <td className="w-36 border border-gray-300 px-2 py-1 text-xs text-gray-600">{r.ref}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {a.note && (
+            <div className="mt-2 rounded border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-900">
+              <span className="font-semibold">ความเห็นแพทย์: </span>
+              {a.note}
+            </div>
+          )}
+          <div className="mt-3 flex justify-end">
+            <div className="w-60 text-center text-xs">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={a.sign} alt={`ลายเซ็น ${a.doctor}`} className="mx-auto h-14 object-contain" />
+              <div className="border-t border-gray-700 pt-1 text-gray-700">{a.doctor} · ผู้อนุมัติฉบับเพิ่มเติม</div>
+            </div>
+          </div>
+        </section>
+      ))}
 
       {/* สรุปผล */}
       <section className="mt-5">

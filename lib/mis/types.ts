@@ -12,10 +12,12 @@ export type MisQueueRow = {
   txn: number; // ลำดับคิวในวันนั้น
   hn: string;
   name: string;
+  sex?: "ชาย" | "หญิง"; // ใช้เลือกเกณฑ์ปกติตามเพศ
   packageCode: string;
   companyId?: string;
-  resultsReady: boolean; // ผลครบตามแพ็กเกจแล้ว
+  resultsReady: boolean; // MIS แจ้งว่าผลครบ (ระบบเราตรวจซ้ำเทียบกับรายการในแพ็กเกจเอง)
   resultCount: number;
+  receivedItems: string[]; // ชื่อรายการที่มีผลแล้วใน MIS — ใช้หาว่าขาดอะไร
   updatedAt: string; // ISO — ผลล่าสุดใน visit นี้เปลี่ยนเมื่อไหร่
 };
 
@@ -30,4 +32,6 @@ export interface MisSource {
   name: string;
   listQueue(date: string): Promise<MisQueueRow[]>;
   getResults(vn: string): Promise<Omit<MisResults, "hash" | "fetchedAt"> | null>;
+  // รายการที่มีผลแล้วของหลาย visit (ใช้ตามผลที่ออกช้าของเคสที่เซ็นไปแล้ว)
+  receivedItems(vns: string[]): Promise<Record<string, string[]>>;
 }

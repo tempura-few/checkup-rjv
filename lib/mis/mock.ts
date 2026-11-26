@@ -1,21 +1,31 @@
-import { CUSTOMERS, PACKAGES, generateResults, type LabResult } from "../data";
+import { CUSTOMERS, PACKAGES, generateResults, suggestPackage, type LabResult } from "../data";
 import type { MisQueueRow, MisSource } from "./types";
 
 // ============================================================
 // MIS จำลอง — ทำตัวเหมือน DB view จริง:
-//   • คิววันนี้ 14 ราย · TXN 1–10 ผลครบ · TXN 11–14 ผลทยอยออก (ครบทีละรายทุก 2 นาที)
-//   • จำลอง "LIS แก้ค่า" ได้ผ่าน amendMock() (ใช้ทดสอบการเทียบค่าก่อนแพทย์เซ็น)
+//   • คิววันนี้ 14 ราย · TXN 1–10 ผลแลปครบ · TXN 11–14 ผลทยอยออก (ครบทีละรายทุก 2 นาที)
+//   • ผลที่ออกช้า (Pap smear / Mammogram) ยังไม่มา จนกว่าจะสั่ง arriveMock()
+//     — MIS ถือว่าเคสนั้น "ยังไม่ครบ" แต่ระบบเราเริ่มงานได้ถ้าขาดแค่รายการที่ตามมาทีหลังได้
+//   • TXN 13: MIS แจ้งว่าครบ แต่ไม่มี Uric Acid (จำลองข้อมูลผิดพลาดฝั่ง MIS)
+//   • amendMock() จำลอง "LIS แก้ค่า" หลังเราดึงไปแล้ว
 // state เก็บบน globalThis — กัน dev hot-reload รีเซ็ต
 // ============================================================
 
-type MockState = { startedAt: number; amend: Record<string, Record<string, string>>; amendedAt: Record<string, string> };
+type MockState = {
+  startedAt: number;
+  amend: Record<string, Record<string, string>>;
+  amendedAt: Record<string, string>;
+  arrived: Record<string, boolean>; // vn ที่ผลออกช้ามาแล้ว
+};
 const g = globalThis as unknown as { __misMock?: MockState };
-const state: MockState = (g.__misMock ??= { startedAt: Date.now(), amend: {}, amendedAt: {} });
+const state: MockState = (g.__misMock ??= { startedAt: Date.now(), amend: {}, amendedAt: {}, arrived: {} });
+state.arrived ??= {};
 
 const VISITS_PER_DAY = 14;
 const READY_UPFRONT = 10;
 const READY_EVERY_MS = 2 * 60 * 1000;
-const PKG_CYCLE = ["PKG-B", "PKG-A", "PKG-C", "PKG-B", "PKG-A"];
+const LATE_ITEMS = ["ตรวจคัดกรองมะเร็งปากมดลูก", "Mammogram"];
+const MIS_BUG: Record<number, string> = { 13: "Uric Acid" };
 
 function vnOf(date: string, txn: number) {
   return `VN${date.replaceAll("-", "")}${String(txn).padStart(3, "0")}`;
@@ -26,18 +36,29 @@ function parseVn(vn: string): { date: string; txn: number } | null {
 }
 function visit(date: string, txn: number) {
   const c = CUSTOMERS[(txn - 1) % CUSTOMERS.length];
-  return { c, pkg: PKG_CYCLE[(txn - 1) % PKG_CYCLE.length] };
+  // ทุกคิวที่ 5 เลือก All Day (ไม่งดอาหาร) — ที่เหลือตามอายุ/เพศ
+  return { c, pkg: txn % 5 === 0 ? "CU-ALLDAY" : suggestPackage(c) };
 }
-function isReady(txn: number) {
+function labDone(txn: number) {
   if (txn <= READY_UPFRONT) return true;
   return Date.now() - state.startedAt >= (txn - READY_UPFRONT) * READY_EVERY_MS;
 }
+// ผลที่มีใน MIS ตอนนี้ (ตัดรายการที่ยังไม่ออก)
 function rawResults(date: string, txn: number): LabResult[] {
   const { c, pkg } = visit(date, txn);
-  const base = generateResults(`mis:${date}:${txn}:${c.hn}`, pkg);
-  const over = state.amend[vnOf(date, txn)] ?? {};
-  // ค่าดิบจาก MIS ยังไม่มี flag — ระบบเราคำนวณเองจาก mapping
-  return base.map((r) => ({ ...r, value: over[r.item] ?? r.value, flag: "normal" as const }));
+  const vn = vnOf(date, txn);
+  const all = generateResults(`mis:${date}:${txn}:${c.hn}`, pkg, undefined, c.gender);
+  const over = state.amend[vn] ?? {};
+  const groups = [...new Set(all.map((r) => r.group))];
+  const lateGroups = new Set(groups.slice(Math.ceil(groups.length / 2))); // แลปยังไม่เสร็จ = ครึ่งหลังยังไม่มา
+  return all
+    .filter((r) => labDone(txn) || !lateGroups.has(r.group))
+    .filter((r) => state.arrived[vn] || !LATE_ITEMS.includes(r.item))
+    .filter((r) => MIS_BUG[txn] !== r.item)
+    .map((r) => ({ ...r, value: over[r.item] ?? r.value, flag: "normal" as const })); // flag คำนวณฝั่งเรา
+}
+function expectedCount(pkg: string) {
+  return PACKAGES.find((p) => p.id === pkg)?.items?.length ?? 0;
 }
 
 export const mockSource: MisSource = {
@@ -46,19 +67,21 @@ export const mockSource: MisSource = {
     const rows: MisQueueRow[] = [];
     for (let txn = 1; txn <= VISITS_PER_DAY; txn++) {
       const { c, pkg } = visit(date, txn);
-      const ready = isReady(txn);
-      const total = PACKAGES.find((p) => p.id === pkg)?.groups.length ?? 0;
       const vn = vnOf(date, txn);
+      const items = rawResults(date, txn).map((r) => r.item);
       rows.push({
         vn,
         date,
         txn,
         hn: c.hn,
         name: c.name,
+        sex: c.gender,
         packageCode: pkg,
         companyId: c.companyId,
-        resultsReady: ready,
-        resultCount: ready ? total : Math.floor(total / 2),
+        // MIS ถือว่าครบเมื่อผลออกครบตามที่สั่ง (TXN 13 คือ bug: แจ้งครบทั้งที่ขาด)
+        resultsReady: MIS_BUG[txn] ? true : items.length >= expectedCount(pkg),
+        resultCount: items.length,
+        receivedItems: items,
         updatedAt: state.amendedAt[vn] ?? new Date(state.startedAt + (txn - 1) * 60000).toISOString(),
       });
     }
@@ -68,6 +91,14 @@ export const mockSource: MisSource = {
     const p = parseVn(vn);
     if (!p || p.txn < 1 || p.txn > VISITS_PER_DAY) return null;
     return { vn, items: rawResults(p.date, p.txn) };
+  },
+  async receivedItems(vns) {
+    const out: Record<string, string[]> = {};
+    for (const vn of vns) {
+      const p = parseVn(vn);
+      out[vn] = p ? rawResults(p.date, p.txn).map((r) => r.item) : [];
+    }
+    return out;
   },
 };
 
@@ -82,4 +113,12 @@ export function amendMock(vn: string): { item: string; from: string; to: string 
   state.amend[vn] = { ...(state.amend[vn] ?? {}), [first.item]: to };
   state.amendedAt[vn] = new Date().toISOString();
   return { item: first.item, from: first.value, to };
+}
+
+// จำลองว่าผลที่ออกช้า (Pap smear / Mammogram) มาถึง MIS แล้ว
+export function arriveMock(vn: string): boolean {
+  if (!parseVn(vn)) return false;
+  state.arrived[vn] = true;
+  state.amendedAt[vn] = new Date().toISOString();
+  return true;
 }

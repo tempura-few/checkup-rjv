@@ -1,4 +1,4 @@
-import { COMPANIES, DOCTORS, GROUP_ITEMS, PACKAGES, mockSignature, type LabResult } from "./data";
+import { COMPANIES, DOCTORS, GROUP_ITEMS, PACKAGES, mockSignature, type LabResult, type Sex } from "./data";
 
 // ============================================================
 // MIS Mapping — "โครงสร้างการดึงค่าต่าง ๆ จาก MIS"
@@ -13,6 +13,10 @@ export type MappingItem = {
   unit: string;
   lo: number | null; // เกณฑ์ต่ำสุด (null = ไม่จำกัด)
   hi: number | null; // เกณฑ์สูงสุด
+  // เกณฑ์เฉพาะผู้หญิง — ไม่ระบุ (null/undefined ทั้งคู่) = ใช้ lo/hi เดียวกัน
+  loF?: number | null;
+  hiF?: number | null;
+  late?: boolean; // ผลตามมาทีหลังได้ (เช่น Pap smear) — ไม่ต้องรอก่อนเริ่มใบประเมิน
   textItem: boolean; // ผลเป็นข้อความ (X-ray, คำอ่าน EKG…)
   misTable: string; // ตารางฝั่ง MIS
   misColumn: string; // คอลัมน์/ฟิลด์ฝั่ง MIS
@@ -36,6 +40,13 @@ export const DEFAULT_UNITS: UnitDef[] = [
   { code: "µIU/mL", th: "ไมโครยูนิตต่อมิลลิลิตร" },
   { code: "mmol/L", th: "มิลลิโมลต่อลิตร" },
   { code: "mm/hr", th: "มิลลิเมตรต่อชั่วโมง" },
+  { code: "kg", th: "กิโลกรัม" },
+  { code: "cm", th: "เซนติเมตร" },
+  { code: "kg/m²", th: "กิโลกรัมต่อตารางเมตร (BMI)" },
+  { code: "mmHg", th: "มิลลิเมตรปรอท" },
+  { code: "ครั้ง/นาที", th: "ครั้งต่อนาที" },
+  { code: "mL/min/1.73m²", th: "มิลลิลิตร/นาที/1.73 ตร.ม. (eGFR)" },
+  { code: "ระดับ", th: "ระดับ (เช่น Visceral Fat)" },
 ];
 
 // ---- master data ตัวอื่น ๆ (จัดการที่หน้า /master) ----
@@ -75,6 +86,7 @@ export function slug(s: string): string {
 // แปลงข้อความค่าอ้างอิง ("12.5–17.0", "< 200", "> 40", "ปกติ") เป็นตัวเลขเกณฑ์
 export function parseRef(ref: string): { lo: number | null; hi: number | null; text: boolean } {
   const clean = ref.replace(/,/g, "").trim();
+  if (clean === "—" || clean === "-") return { lo: null, hi: null, text: false }; // ค่าตัวเลขที่ไม่มีเกณฑ์
   const m = clean.split(/[–-]/);
   if (m.length === 2 && m[0] !== "" && m[1] !== "") {
     return { lo: parseFloat(m[0]), hi: parseFloat(m[1]), text: false };
@@ -84,12 +96,22 @@ export function parseRef(ref: string): { lo: number | null; hi: number | null; t
   return { lo: null, hi: null, text: true };
 }
 
-export function refTextOf(it: MappingItem): string {
+export function hasFemaleRange(it: MappingItem): boolean {
+  return it.loF != null || it.hiF != null;
+}
+// เกณฑ์ที่ใช้กับคนไข้คนนี้ (ผู้หญิงใช้ loF/hiF ถ้ากำหนดไว้)
+export function rangeFor(it: MappingItem, sex?: Sex): { lo: number | null; hi: number | null } {
+  if (sex === "หญิง" && hasFemaleRange(it)) return { lo: it.loF ?? null, hi: it.hiF ?? null };
+  return { lo: it.lo, hi: it.hi };
+}
+
+export function refTextOf(it: MappingItem, sex?: Sex): string {
   if (it.textItem) return "ปกติ";
+  const { lo, hi } = rangeFor(it, sex);
   const f = (n: number) => (n >= 10000 ? n.toLocaleString("en-US") : String(n));
-  if (it.lo == null && it.hi != null) return `< ${f(it.hi)}`;
-  if (it.hi == null && it.lo != null) return `> ${f(it.lo)}`;
-  if (it.lo != null && it.hi != null) return `${f(it.lo)}–${f(it.hi)}`;
+  if (lo == null && hi != null) return `< ${f(hi)}`;
+  if (hi == null && lo != null) return `> ${f(lo)}`;
+  if (lo != null && hi != null) return `${f(lo)}–${f(hi)}`;
   return "—";
 }
 
@@ -99,15 +121,19 @@ export function defaultMapping(): MappingConfig {
   for (const [group, defs] of Object.entries(GROUP_ITEMS)) {
     for (const d of defs) {
       const p = parseRef(d.ref);
+      const pf = d.refF ? parseRef(d.refF) : null;
       items.push({
         key: d.item,
         group,
         unit: d.unit,
         lo: p.lo,
         hi: p.hi,
+        loF: pf?.lo ?? null,
+        hiF: pf?.hi ?? null,
+        late: !!d.late,
         textItem: p.text || !!d.text,
-        misTable: d.text ? "order_result_text" : "lab_result",
-        misColumn: slug(d.item),
+        misTable: d.mis?.table ?? (d.text ? "order_result_text" : "lab_result"),
+        misColumn: d.mis?.column ?? slug(d.item),
         transform: d.text ? "code_text" : "raw",
         enabled: true,
       });
@@ -115,7 +141,7 @@ export function defaultMapping(): MappingConfig {
   }
   const packages: Record<string, string[]> = {};
   for (const p of PACKAGES) {
-    packages[p.id] = p.groups.flatMap((g) => GROUP_ITEMS[g].map((d) => d.item));
+    packages[p.id] = p.items ?? p.groups.flatMap((g) => GROUP_ITEMS[g].map((d) => d.item));
   }
   return {
     connection: {
@@ -139,32 +165,33 @@ export function defaultMapping(): MappingConfig {
     packageMeta: PACKAGES.map((p) => ({
       code: p.id,
       name: p.name,
-      price: p.id === "PKG-A" ? 1500 : p.id === "PKG-B" ? 3500 : 6500,
+      price: p.price ?? 0,
       hasEkg: p.hasEkg,
     })),
   };
 }
 
 // ใช้ config ทับลงบนผลที่ดึงมา: ตัดรายการที่ปิด, แก้ group/unit/ref, คำนวณ flag ใหม่จากเกณฑ์ใน config
-export function applyMapping(results: LabResult[], cfg: MappingConfig): LabResult[] {
+export function applyMapping(results: LabResult[], cfg: MappingConfig, sex?: Sex): LabResult[] {
   const byKey = new Map(cfg.items.map((i) => [i.key, i]));
   const out: LabResult[] = [];
   for (const r of results) {
     const m = byKey.get(r.item);
     if (!m || !m.enabled) continue;
     if (m.textItem) {
-      out.push({ ...r, group: m.group, unit: m.unit, ref: refTextOf(m) });
+      out.push({ ...r, group: m.group, unit: m.unit, ref: refTextOf(m, sex) });
       continue;
     }
     const v = parseFloat(r.value.replace(/,/g, ""));
+    const { lo, hi } = rangeFor(m, sex);
     let flag: LabResult["flag"] = "normal";
-    if (!Number.isNaN(v) && (m.lo != null || m.hi != null)) {
-      if (m.lo != null && v < m.lo) flag = "abnormal";
-      else if (m.hi != null && v > m.hi) flag = "abnormal";
-      else if (m.lo != null && v < m.lo * 1.05) flag = "borderline";
-      else if (m.hi != null && v > m.hi * 0.95) flag = "borderline";
+    if (!Number.isNaN(v) && (lo != null || hi != null)) {
+      if (lo != null && v < lo) flag = "abnormal";
+      else if (hi != null && v > hi) flag = "abnormal";
+      else if (lo != null && v < lo * 1.05) flag = "borderline";
+      else if (hi != null && v > hi * 0.95) flag = "borderline";
     }
-    out.push({ ...r, group: m.group, unit: m.unit, ref: refTextOf(m), flag });
+    out.push({ ...r, group: m.group, unit: m.unit, ref: refTextOf(m, sex), flag });
   }
   return out;
 }
@@ -204,4 +231,29 @@ export function buildQueryPreview(cfg: MappingConfig): string {
     `คอลัมน์ที่ต้องมี: hn, txn_seq, ` +
       cfg.items.filter((i) => i.enabled).map((i) => i.misColumn).join(", "),
   ].join("\n");
+}
+
+// ============================================================
+// ผลครบหรือยัง — เทียบรายการที่แพ็กเกจกำหนดกับรายการที่ MIS มีผลแล้ว
+//   missingRequired = ยังไม่มาและต้องรอ → ยังเริ่มใบประเมินไม่ได้
+//   missingLate     = ยังไม่มาแต่ตามมาทีหลังได้ → เริ่มได้ ออกฉบับเพิ่มเติมภายหลัง
+// ============================================================
+export type Completeness = {
+  expected: number;
+  received: number;
+  missingRequired: MappingItem[];
+  missingLate: MappingItem[];
+};
+
+export function completenessOf(packageId: string, receivedItems: string[], cfg: MappingConfig): Completeness {
+  const got = new Set(receivedItems);
+  const keys = new Set(cfg.packages[packageId] ?? []);
+  const expected = cfg.items.filter((i) => i.enabled && keys.has(i.key));
+  const missing = expected.filter((i) => !got.has(i.key));
+  return {
+    expected: expected.length,
+    received: expected.length - missing.length,
+    missingRequired: missing.filter((i) => !i.late),
+    missingLate: missing.filter((i) => i.late),
+  };
 }

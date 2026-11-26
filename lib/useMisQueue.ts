@@ -57,3 +57,35 @@ export function useMisQueue(): MisQueueState {
   const refresh = useCallback(() => void load(true), [load]);
   return { rows, source, loading, error, fetchedAt, refresh };
 }
+
+// ติดตามผลที่ออกช้า: ถาม MIS ว่า visit เหล่านี้มีผลรายการไหนแล้วบ้าง (ทุก 60 วิ)
+// ใช้กับเคสที่เริ่มใบประเมิน/เซ็นไปแล้วแต่ยังรอบางรายการ (pending)
+export function useMisReceived(vns: string[]): Record<string, string[]> {
+  const [data, setData] = useState<Record<string, string[]>>({});
+  const key = [...vns].sort().join(",");
+  useEffect(() => {
+    if (!key) return;
+    const list = key.split(",");
+    const load = async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const res = await fetch("/api/mis/received", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ vns: list }),
+          cache: "no-store",
+        });
+        if (res.ok) setData(await res.json());
+      } catch {
+        /* MIS ไม่ตอบ — ลองรอบถัดไป */
+      }
+    };
+    const first = setTimeout(load, 0);
+    const h = setInterval(load, 60_000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(h);
+    };
+  }, [key]);
+  return data;
+}

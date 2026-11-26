@@ -1,10 +1,11 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCheckup } from "@/lib/store";
-import { MIS_POLL_MS, useMisQueue } from "@/lib/useMisQueue";
+import { MIS_POLL_MS, useMisQueue, useMisReceived } from "@/lib/useMisQueue";
+import { completenessOf, type Completeness } from "@/lib/mapping";
 import type { MisQueueRow } from "@/lib/mis/types";
 import {
   DOCTOR_SESSION_KEY,
@@ -48,7 +49,7 @@ type SortKey = "txn" | "name" | "company" | "abn" | "wait";
 const PAGE_SIZE = 50;
 
 // คิวที่ยังอยู่แค่ใน MIS (ยังไม่เริ่มใบประเมิน) — แสดงในตารางได้แต่ยังไม่มีผลในระบบเรา
-function liveToTxn(r: MisQueueRow): Transaction {
+function liveToTxn(r: MisQueueRow, canStart: boolean): Transaction {
   return {
     id: `${r.date.replaceAll("-", "")}-${String(r.txn).padStart(3, "0")}-${r.hn}`,
     vn: r.vn,
@@ -59,7 +60,8 @@ function liveToTxn(r: MisQueueRow): Transaction {
     packageId: r.packageCode,
     customerType: r.companyId ? "บริษัท" : "บุคคล",
     companyId: r.companyId,
-    step: r.resultsReady ? "pulled" : "registered",
+    // เริ่มได้เมื่อครบทุกรายการที่ "ต้องรอ" ตามแพ็กเกจ (ไม่ได้เชื่อธงจาก MIS อย่างเดียว)
+    step: canStart ? "pulled" : "registered",
     stepAt: r.updatedAt,
     results: [],
   };
@@ -96,24 +98,58 @@ export default function ProcessPage() {
 }
 
 function ProcessInner() {
-  const { txns, advance, startAssessment } = useCheckup();
+  const { txns, advance, startAssessment, config } = useCheckup();
   const live = useMisQueue();
   const [starting, setStarting] = useState<Set<string>>(new Set());
   const [actionError, setActionError] = useState<string | null>(null);
 
   // คิวสดจาก MIS ที่ยังไม่เริ่มใบประเมิน (ที่เริ่มแล้วใช้ snapshot ในระบบเราแทน)
-  const liveRows = useMemo(() => {
+  const { liveRows, liveComp } = useMemo(() => {
     const ours = new Set(txns.map((t) => t.id));
-    const map = new Map<string, MisQueueRow>();
+    const rows = new Map<string, MisQueueRow>();
+    const comp = new Map<string, Completeness>();
     for (const r of live.rows) {
-      const t = liveToTxn(r);
-      if (!ours.has(t.id)) map.set(t.id, r);
+      const c = completenessOf(r.packageCode, r.receivedItems, config);
+      const t = liveToTxn(r, c.missingRequired.length === 0);
+      if (ours.has(t.id)) continue;
+      rows.set(t.id, r);
+      comp.set(t.id, c);
     }
-    return map;
-  }, [live.rows, txns]);
+    return { liveRows: rows, liveComp: comp };
+  }, [live.rows, txns, config]);
+
+  // เคสที่ยังรอผลตามมา — ถาม MIS ว่ามาแล้วหรือยัง
+  const waiting = useMemo(() => txns.filter((t) => t.vn && t.pending?.length), [txns]);
+  const received = useMisReceived(waiting.map((t) => t.vn!));
+  const arrived = useMemo(() => {
+    const m = new Map<string, string[]>();
+    for (const t of waiting) {
+      const got = new Set(received[t.vn!] ?? []);
+      const items = t.pending!.filter((p) => got.has(p.item)).map((p) => p.item);
+      if (items.length) m.set(t.id, items);
+    }
+    return m;
+  }, [waiting, received]);
+  // เซ็นฉบับแรกแล้ว + ผลที่รอมาถึง = งานของแพทย์ (ฉบับเพิ่มเติม)
+  const needsAddendum = useMemo(
+    () => new Set(waiting.filter((t) => ["signed", "issued"].includes(t.step) && arrived.has(t.id)).map((t) => t.id)),
+    [waiting, arrived]
+  );
+  const inTab = useCallback(
+    (t: Transaction, key: TabKey) => {
+      const def = TABS.find((x) => x.key === key)!;
+      if (!def.steps) return true;
+      return def.steps.includes(t.step) || (key === "doctor" && needsAddendum.has(t.id));
+    },
+    [needsAddendum]
+  );
+
   const allTxns = useMemo(
-    () => [...txns, ...[...liveRows.values()].map(liveToTxn)],
-    [txns, liveRows]
+    () => [
+      ...txns,
+      ...[...liveRows.entries()].map(([id, r]) => liveToTxn(r, liveComp.get(id)!.missingRequired.length === 0)),
+    ],
+    [txns, liveRows, liveComp]
   );
   const router = useRouter();
   const params = useSearchParams();
@@ -137,7 +173,10 @@ function ProcessInner() {
 
   // แพทย์ที่ login เห็นเฉพาะคิวรอตนรีวิว + ผลที่ตนเคยอนุมัติ
   const scoped = useMemo(
-    () => (sessionDoc ? allTxns.filter((t) => t.step === "checklist" || t.doctor === sessionDoc) : allTxns),
+    () =>
+      sessionDoc
+        ? allTxns.filter((t) => t.step === "checklist" || t.doctor === sessionDoc)
+        : allTxns,
     [allTxns, sessionDoc]
   );
 
@@ -158,13 +197,13 @@ function ProcessInner() {
 
   const counts = useMemo(() => {
     const out = {} as Record<TabKey, number>;
-    for (const tb of TABS) out[tb.key] = tb.steps ? filtered.filter((t) => tb.steps!.includes(t.step)).length : filtered.length;
+    for (const tb of TABS) out[tb.key] = filtered.filter((t) => inTab(t, tb.key)).length;
     return out;
-  }, [filtered]);
+  }, [filtered, inTab]);
 
   const tabDef = TABS.find((x) => x.key === tab)!;
   const rows = useMemo(() => {
-    const list = tabDef.steps ? filtered.filter((t) => tabDef.steps!.includes(t.step)) : [...filtered];
+    const list = filtered.filter((t) => inTab(t, tab));
     const byTxn = (a: Transaction, b: Transaction) =>
       a.date === b.date ? a.txn - b.txn : a.date < b.date ? -1 : 1;
     const cmp: Record<SortKey, (a: Transaction, b: Transaction) => number> = {
@@ -180,7 +219,7 @@ function ProcessInner() {
     if (tab === "doctor") return list.sort((a, b) => cmp.abn(b, a) || byTxn(a, b));
     if (tab === "done" || tab === "all") return list.sort((a, b) => byTxn(b, a));
     return list.sort(byTxn);
-  }, [filtered, tabDef, sort, tab, now]);
+  }, [filtered, sort, tab, now, inTab]);
 
   const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const curPage = Math.min(page, pageCount - 1);
@@ -217,7 +256,7 @@ function ProcessInner() {
   }
   // เริ่มใบประเมิน = ดึงผลจาก MIS มาเก็บ แล้วเปิด checklist
   async function begin(row: MisQueueRow): Promise<string | null> {
-    const id = liveToTxn(row).id;
+    const id = liveToTxn(row, true).id;
     setStarting((s) => new Set(s).add(id));
     try {
       return await startAssessment(row);
@@ -234,7 +273,7 @@ function ProcessInner() {
   }
   async function openRow(t: Transaction) {
     const row = liveRows.get(t.id);
-    if (!row) return router.push(hrefOf(t));
+    if (!row) return router.push(needsAddendum.has(t.id) ? `/review/${t.id}` : hrefOf(t));
     if (t.step === "registered") return; // ผลยังไม่ครบ — ยังเริ่มไม่ได้
     const id = await begin(row);
     if (id) router.push(`/checklist/${id}`);
@@ -447,6 +486,7 @@ function ProcessInner() {
               const isSel = selected.has(t.id);
               const isLive = liveRows.has(t.id);
               const busy = starting.has(t.id);
+              const comp = liveComp.get(t.id);
               return (
                 <tr
                   key={t.id}
@@ -482,16 +522,19 @@ function ProcessInner() {
                     {companyOf(t.companyId)?.name ?? <span className="text-gray-400">บุคคล</span>}
                   </td>
                   <td className="hidden px-3 py-2 md:table-cell" title={packageOf(t.packageId)?.name}>
-                    <span className="rounded bg-gray-100 px-1.5 py-0.5 font-mono text-xs text-gray-600">
-                      {t.packageId.replace(/^PKG-/, "")}
+                    <span className="rounded bg-gray-100 px-1.5 py-0.5 font-mono text-xs whitespace-nowrap text-gray-600">
+                      {packageOf(t.packageId)?.short ?? t.packageId}
                     </span>
                   </td>
                   <td className="px-3 py-2 whitespace-nowrap">
-                    {isLive && t.step === "registered" && (
-                      <span className="text-xs text-gray-400">ผลออก {liveRows.get(t.id)?.resultCount ?? 0} กลุ่ม</span>
+                    {isLive && t.step === "registered" && comp && (
+                      <MissingNote comp={comp} misSaysReady={!!liveRows.get(t.id)?.resultsReady} />
                     )}
                     {isLive && t.step === "pulled" && (
                       <span className="text-xs text-teal-700">{busy ? "กำลังดึงผล…" : "เริ่มใบประเมิน →"}</span>
+                    )}
+                    {isLive && t.step === "pulled" && comp && comp.missingLate.length > 0 && (
+                      <div className="text-[11px] text-amber-700">รอตามมา: {comp.missingLate.map((i) => i.key).join(", ")}</div>
                     )}
                     {abn > 0 && (
                       <span className="rounded bg-red-100 px-1.5 py-0.5 text-xs font-semibold text-red-700">{abn} ผิดปกติ</span>
@@ -500,9 +543,21 @@ function ProcessInner() {
                       <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-700">{bl} ใกล้เกณฑ์</span>
                     )}
                     {abn === 0 && bl === 0 && t.results.length > 0 && <span className="text-xs text-gray-400">ปกติ</span>}
+                    {!isLive && t.pending && t.pending.length > 0 && (
+                      <div className={`text-[11px] ${arrived.has(t.id) ? "font-semibold text-violet-700" : "text-amber-700"}`}>
+                        {arrived.has(t.id)
+                          ? `ผลตามมาแล้ว: ${arrived.get(t.id)!.join(", ")}`
+                          : `รอตามมา: ${t.pending.map((p) => p.item).join(", ")}`}
+                      </div>
+                    )}
                   </td>
                   <td className="px-3 py-2">
                     <StepBadge step={t.step} />
+                    {needsAddendum.has(t.id) && (
+                      <div className="mt-1 inline-block rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-medium whitespace-nowrap text-violet-800">
+                        รอแพทย์เซ็นฉบับเพิ่มเติม
+                      </div>
+                    )}
                   </td>
                   <td
                     className={`hidden px-3 py-2 text-xs whitespace-nowrap tabular-nums sm:table-cell ${
@@ -552,6 +607,23 @@ function ProcessInner() {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+// คิวที่ยังเริ่มไม่ได้: บอกว่าขาดรายการไหน (และเตือนถ้า MIS แจ้งว่าครบทั้งที่ขาด)
+function MissingNote({ comp, misSaysReady }: { comp: Completeness; misSaysReady: boolean }) {
+  const names = comp.missingRequired.map((i) => i.key);
+  const shown = names.slice(0, 3).join(", ") + (names.length > 3 ? ` +${names.length - 3}` : "");
+  return (
+    <div className="text-xs">
+      <div className="text-gray-500 tabular-nums">
+        ผลออก {comp.received}/{comp.expected}
+      </div>
+      <div className={misSaysReady ? "font-semibold text-red-600" : "text-amber-700"} title={names.join(", ")}>
+        {misSaysReady ? "⚠ MIS แจ้งครบ แต่ขาด: " : "ขาด: "}
+        {shown}
+      </div>
     </div>
   );
 }

@@ -2,11 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { generateResults } from "@/lib/data";
+import { PACKAGES, generateResults, type Sex } from "@/lib/data";
 import {
   applyMapping,
   buildQueryPreview,
   defaultMapping,
+  hasFemaleRange,
   refTextOf,
   type MappingConfig,
   type MappingItem,
@@ -22,7 +23,9 @@ export default function MappingPage() {
   const [draft, setDraft] = useState<MappingConfig>(config);
   const [testMsg, setTestMsg] = useState("");
   const [savedMsg, setSavedMsg] = useState("");
-  const [previewPkg, setPreviewPkg] = useState("PKG-B");
+  const [previewPkg, setPreviewPkg] = useState(() => config.packageMeta[0]?.code ?? "");
+  // แถวที่กด "แยกชาย/หญิง" แล้วแต่ยังไม่ได้กรอกเกณฑ์หญิง (กรอกแล้วจะแยกถาวรจากค่าใน draft)
+  const [splitOpen, setSplitOpen] = useState<Set<number>>(new Set());
 
   // config ถูกโหลดจาก localStorage หลัง mount — รีเฟรช draft ตาม ไม่งั้นหน้าที่เปิดค้าง
   // หรือ reload จะแสดงค่าตั้งต้นแทนค่าที่บันทึกไว้
@@ -102,11 +105,11 @@ export default function MappingPage() {
   }
   // ④ สร้าง / แก้ชื่อ / ลบแพ็กเกจ (เก็บใน draft — มีผลเมื่อกดบันทึกโครงสร้าง)
   function suggestPkgCode(d: MappingConfig): string {
-    for (let c = 68; c <= 90; c++) {
-      const code = `PKG-${String.fromCharCode(c)}`;
+    for (let c = 65; c <= 90; c++) {
+      const code = `CU-NEW-${String.fromCharCode(c)}`;
       if (!d.packageMeta.some((p) => p.code === code)) return code;
     }
-    return `PKG-${d.packageMeta.length + 1}`;
+    return `CU-NEW-${d.packageMeta.length + 1}`;
   }
   function createPackage() {
     if (!newPkg) return;
@@ -143,6 +146,11 @@ export default function MappingPage() {
     }));
   }
 
+  // แพ็กเกจเฉพาะเพศ (Gold/Rose Gold ฯลฯ) ใช้เพศนั้น — แพ็กเกจทั่วไปให้เลือกเองได้
+  const pkgSex = PACKAGES.find((p) => p.id === previewPkg)?.sex;
+  const [previewSexPick, setPreviewSexPick] = useState<Sex>("ชาย");
+  const previewSex: Sex = pkgSex ?? previewSexPick;
+
   const preview = useMemo(() => {
     // แพ็กเกจเพิ่มเองไม่มี groups ใน seed — สร้างจากสมาชิกที่เลือกไว้ใน mapping ④
     const memberKeys = draft.packages[previewPkg] ?? [];
@@ -150,8 +158,10 @@ export default function MappingPage() {
       ...new Set(draft.items.filter((i) => memberKeys.includes(i.key)).map((i) => i.group)),
     ];
     const base = applyMapping(
-      generateResults("mapping-preview:" + previewPkg, previewPkg, groupsForPreview),
-      draft
+      generateResults("mapping-preview:" + previewPkg, previewPkg, groupsForPreview, previewSex)
+        .filter((r) => memberKeys.includes(r.item)),
+      draft,
+      previewSex
     );
     // รายการที่เพิ่มเองยังไม่มีแหล่งข้อมูลจำลอง — แสดงเป็นแถวรอข้อมูลจริงจาก MIS
     const customs = draft.items
@@ -161,11 +171,11 @@ export default function MappingPage() {
         item: i.key,
         value: "(รอข้อมูลจริงจาก MIS)",
         unit: i.unit,
-        ref: refTextOf(i),
+        ref: refTextOf(i, previewSex),
         flag: "normal" as const,
       }));
     return [...base, ...customs];
-  }, [draft, previewPkg]);
+  }, [draft, previewPkg, previewSex]);
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -316,8 +326,11 @@ export default function MappingPage() {
                 <th className="px-2 py-2">MIS table</th>
                 <th className="px-2 py-2">MIS column</th>
                 <th className="px-2 py-2">หน่วย</th>
-                <th className="px-2 py-2">เกณฑ์ต่ำ–สูง</th>
+                <th className="px-2 py-2">เกณฑ์ปกติ (ต่ำ–สูง)</th>
                 <th className="px-2 py-2">แปลงค่า</th>
+                <th className="px-2 py-2" title="ผลออกช้า (เช่น Pap smear) — เริ่มใบประเมินได้โดยไม่ต้องรอ แล้วออกฉบับเพิ่มเติมภายหลัง">
+                  ตามมาทีหลังได้
+                </th>
                 <th className="px-2 py-2">ลบ</th>
               </tr>
             </thead>
@@ -404,23 +417,59 @@ export default function MappingPage() {
                       {it.textItem ? (
                         <span className="text-gray-400">ข้อความ ({refTextOf(it)})</span>
                       ) : (
-                        <span className="flex items-center gap-1">
-                          <input
-                            type="number"
-                            value={it.lo ?? ""}
-                            placeholder="—"
-                            onChange={(e) => up({ lo: e.target.value === "" ? null : Number(e.target.value) })}
-                            className="w-16 rounded border border-gray-200 px-1.5 py-1"
-                          />
-                          –
-                          <input
-                            type="number"
-                            value={it.hi ?? ""}
-                            placeholder="—"
-                            onChange={(e) => up({ hi: e.target.value === "" ? null : Number(e.target.value) })}
-                            className="w-16 rounded border border-gray-200 px-1.5 py-1"
-                          />
-                        </span>
+                        (() => {
+                          const split = hasFemaleRange(it) || splitOpen.has(idx);
+                          const num = (v: string) => (v === "" ? null : Number(v));
+                          const box = "w-16 rounded border px-1.5 py-1";
+                          // ป้ายบอกเพศหน้าช่องเกณฑ์ — อ่านได้ทันทีว่าแถวไหนของใคร
+                          const tag = (label: string, cls: string) => (
+                            <span className={`w-12 shrink-0 rounded px-1.5 py-0.5 text-center text-[10px] font-semibold ${cls}`}>{label}</span>
+                          );
+                          return (
+                            <span className="flex flex-col gap-1">
+                              <span className="flex items-center gap-1">
+                                {split ? tag("ชาย", "bg-sky-100 text-sky-800") : tag("ทุกเพศ", "bg-gray-100 text-gray-600")}
+                                <input type="number" value={it.lo ?? ""} placeholder="—" aria-label={`เกณฑ์ต่ำ${split ? " (ชาย)" : ""} ${it.key}`}
+                                  onChange={(e) => up({ lo: num(e.target.value) })} className={`${box} border-gray-200`} />
+                                –
+                                <input type="number" value={it.hi ?? ""} placeholder="—" aria-label={`เกณฑ์สูง${split ? " (ชาย)" : ""} ${it.key}`}
+                                  onChange={(e) => up({ hi: num(e.target.value) })} className={`${box} border-gray-200`} />
+                                {!split && (
+                                  <button
+                                    onClick={() => setSplitOpen((o) => new Set(o).add(idx))}
+                                    className="ml-1 whitespace-nowrap text-[10px] text-gray-400 underline hover:text-teal-700"
+                                  >
+                                    แยกชาย/หญิง
+                                  </button>
+                                )}
+                              </span>
+                              {split && (
+                                <span className="flex items-center gap-1">
+                                  {tag("หญิง", "bg-pink-100 text-pink-800")}
+                                  <input type="number" value={it.loF ?? ""} placeholder="—" aria-label={`เกณฑ์ต่ำ (หญิง) ${it.key}`}
+                                    onChange={(e) => up({ loF: num(e.target.value) })} className={`${box} border-pink-200`} />
+                                  –
+                                  <input type="number" value={it.hiF ?? ""} placeholder="—" aria-label={`เกณฑ์สูง (หญิง) ${it.key}`}
+                                    onChange={(e) => up({ hiF: num(e.target.value) })} className={`${box} border-pink-200`} />
+                                  <button
+                                    onClick={() => {
+                                      up({ loF: null, hiF: null });
+                                      setSplitOpen((o) => {
+                                        const n = new Set(o);
+                                        n.delete(idx);
+                                        return n;
+                                      });
+                                    }}
+                                    title="ใช้เกณฑ์เดียวกันทุกเพศ"
+                                    className="ml-1 whitespace-nowrap text-[10px] text-gray-400 underline hover:text-red-600"
+                                  >
+                                    รวมเป็นเกณฑ์เดียว
+                                  </button>
+                                </span>
+                              )}
+                            </span>
+                          );
+                        })()
                       )}
                     </td>
                     <td className="px-2 py-1.5">
@@ -434,6 +483,15 @@ export default function MappingPage() {
                         <option value="div10">÷10</option>
                         <option value="mul10">×10</option>
                       </select>
+                    </td>
+                    <td className="px-2 py-1.5 text-center">
+                      <input
+                        type="checkbox"
+                        checked={!!it.late}
+                        onChange={() => up({ late: !it.late })}
+                        className="h-3.5 w-3.5 accent-amber-600"
+                        aria-label={`${it.key || "รายการใหม่"} ผลตามมาทีหลังได้`}
+                      />
                     </td>
                     <td className="px-2 py-1.5">
                       {it.custom && (
@@ -635,17 +693,30 @@ export default function MappingPage() {
           <h2 className="text-sm font-semibold text-gray-700">
             ⑤ ตัวอย่างผลลัพธ์หลังผ่าน mapping (ข้อมูลสมมติ)
           </h2>
-          <select
-            value={previewPkg}
-            onChange={(e) => setPreviewPkg(e.target.value)}
-            className="rounded-lg border border-gray-300 px-2 py-1 text-xs"
-          >
-            {draft.packageMeta.map((p) => (
-              <option key={p.code} value={p.code}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+          <div className="flex items-center gap-2">
+            <select
+              value={previewPkg}
+              onChange={(e) => setPreviewPkg(e.target.value)}
+              className="rounded-lg border border-gray-300 px-2 py-1 text-xs"
+            >
+              {draft.packageMeta.map((p) => (
+                <option key={p.code} value={p.code}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            <select
+              value={previewSex}
+              disabled={!!pkgSex}
+              onChange={(e) => setPreviewSexPick(e.target.value as Sex)}
+              aria-label="เพศของคนไข้ตัวอย่าง"
+              title={pkgSex ? "แพ็กเกจนี้กำหนดเพศไว้แล้ว" : "เลือกเพศเพื่อดูเกณฑ์ปกติที่ใช้"}
+              className="rounded-lg border border-gray-300 px-2 py-1 text-xs disabled:bg-gray-50 disabled:text-gray-500"
+            >
+              <option value="ชาย">ชาย</option>
+              <option value="หญิง">หญิง</option>
+            </select>
+          </div>
         </div>
         <table className="w-full text-xs">
           <thead className="bg-gray-50 text-left text-gray-500">
@@ -685,3 +756,4 @@ export default function MappingPage() {
     </div>
   );
 }
+
