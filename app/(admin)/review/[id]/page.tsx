@@ -47,6 +47,9 @@ function ReviewInner() {
 
   const [acks, setAcks] = useState<Record<string, boolean>>(t?.review?.acks ?? {});
   const [note, setNote] = useState(t?.review?.note ?? "");
+  // ผลอ่าน EKG — แพทย์บันทึกเอง
+  const [ekgResult, setEkgResult] = useState<"ปกติ" | "ผิดปกติ" | "">(t?.review?.ekg?.result ?? "");
+  const [ekgText, setEkgText] = useState(t?.review?.ekg?.text ?? "");
   // ตัวตนแพทย์มาจาก user ที่ login เท่านั้น — ไม่เลือกจาก dropdown
   const [sessionDoc, setSessionDoc] = useState<string | null>(null);
   useEffect(() => {
@@ -136,6 +139,8 @@ function ReviewInner() {
   const approved = ["signed", "issued"].includes(t.step);
   const canApprove = t.step === "checklist";
   const pendingItems = t.pending ?? [];
+  // แพ็กเกจที่มี EKG ต้องอ่านผลก่อนอนุมัติ · ผิดปกติต้องระบุรายละเอียด
+  const ekgDone = !pkg.hasEkg || ekgResult === "ปกติ" || (ekgResult === "ผิดปกติ" && ekgText.trim() !== "");
 
   // เคสถัดไปที่รอแพทย์ — ลำดับเดียวกับแท็บ "รอแพทย์" (ผิดปกติมากก่อน แล้วมาก่อนทำก่อน)
   const abn = (x: typeof t) => x.results.filter((r) => r.flag === "abnormal").length;
@@ -145,11 +150,16 @@ function ReviewInner() {
   const nextCase = queue[0];
 
   async function approve() {
-    if (!t || !signUrl || !acksDone || !sessionDoc || misChanged) return;
+    if (!t || !signUrl || !acksDone || !ekgDone || !sessionDoc || misChanged) return;
     // เทียบกับ MIS อีกรอบตอนกดเซ็น — กันกรณี LIS แก้ค่าระหว่างที่แพทย์กำลังอ่าน
     const latest = await checkMis();
     if (latest?.state === "changed") return;
-    approveReview(t.id, { acks, note }, sessionDoc, signUrl);
+    approveReview(
+      t.id,
+      { acks, note, ...(pkg.hasEkg && ekgResult ? { ekg: { result: ekgResult, text: ekgText.trim() } } : {}) },
+      sessionDoc,
+      signUrl
+    );
     setDone(true);
   }
 
@@ -478,7 +488,7 @@ function ReviewInner() {
         </section>
       )}
 
-      {/* ภาพ EKG ที่เจ้าหน้าที่แนบ — แพทย์ดูเพื่อแปลผล */}
+      {/* ภาพ EKG ที่เจ้าหน้าที่แนบ — แพทย์ดูแล้วบันทึกผลอ่านเอง */}
       {pkg.hasEkg && (
         <section className="mt-4 rounded-xl border border-gray-200 bg-white p-5">
           <h2 className="mb-3 text-sm font-semibold text-gray-700">
@@ -493,6 +503,48 @@ function ReviewInner() {
               ยังไม่แนบไฟล์ภาพ EKG (เจ้าหน้าที่ยังไม่ได้แนบในขั้น checklist)
             </div>
           )}
+          <div className="mt-4">
+            <div className="mb-2 text-xs font-semibold text-gray-700">
+              ผลอ่าน EKG โดยแพทย์ <span className="font-normal text-gray-400">(พิมพ์ลงรายงาน)</span>
+            </div>
+            <div className="flex gap-2">
+              {(["ปกติ", "ผิดปกติ"] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => setEkgResult(v)}
+                  disabled={approved || !sessionDoc}
+                  aria-pressed={ekgResult === v}
+                  className={`rounded-lg border px-4 py-1.5 text-sm font-medium disabled:opacity-60 ${
+                    ekgResult === v
+                      ? v === "ปกติ"
+                        ? "border-emerald-600 bg-emerald-600 text-white"
+                        : "border-red-600 bg-red-600 text-white"
+                      : "border-gray-300 text-gray-600 hover:bg-gray-50"
+                  }`}
+                >
+                  {v === "ปกติ" ? "✓ ปกติ" : "⚠ ผิดปกติ"}
+                </button>
+              ))}
+            </div>
+            <textarea
+              value={ekgText}
+              onChange={(e) => setEkgText(e.target.value)}
+              disabled={approved || !sessionDoc}
+              rows={2}
+              placeholder={
+                ekgResult === "ผิดปกติ"
+                  ? "ระบุสิ่งที่พบ (จำเป็น) เช่น Sinus bradycardia, HR 52 bpm, LVH"
+                  : "รายละเอียดเพิ่มเติม (ถ้ามี) เช่น Normal sinus rhythm, HR 72 bpm"
+              }
+              className="mt-2 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-violet-500 focus:outline-none disabled:bg-gray-50"
+            />
+            {!approved && !ekgDone && (
+              <div className="mt-1 text-[11px] text-amber-700">
+                {ekgResult === "ผิดปกติ" ? "ระบุสิ่งที่พบก่อนอนุมัติ" : "เลือกผลอ่าน EKG ก่อนอนุมัติ"}
+              </div>
+            )}
+          </div>
         </section>
       )}
 
@@ -563,7 +615,7 @@ function ReviewInner() {
             ) : (
               <button
                 onClick={() => void approve()}
-                disabled={!acksDone || !signUrl || !sessionDoc || misChanged || verifying}
+                disabled={!acksDone || !ekgDone || !signUrl || !sessionDoc || misChanged || verifying}
                 className="rounded-lg bg-violet-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-violet-800 disabled:bg-gray-300"
               >
                 {pendingItems.length > 0 ? "✓ อนุมัติฉบับแรก (e-sign)" : "✓ อนุมัติผลตรวจ (e-sign)"}
