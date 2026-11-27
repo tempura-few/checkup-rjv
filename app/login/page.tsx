@@ -18,7 +18,6 @@ function LoginInner() {
   const params = useSearchParams();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [totp, setTotp] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -29,7 +28,6 @@ function LoginInner() {
     const fd = new FormData();
     fd.set("username", username);
     fd.set("password", password);
-    fd.set("totp", totp);
     const res = await loginAction(fd);
     setBusy(false);
     if (res?.error) {
@@ -75,18 +73,6 @@ function LoginInner() {
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••"
               autoComplete="current-password"
-              className="w-full rounded-lg border border-gray-300 px-3 py-2 font-mono text-sm focus:border-violet-500 focus:outline-none"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-sm font-medium text-gray-700">
-              รหัส MFA <span className="text-gray-400">(ถ้าเปิดใช้)</span>
-            </label>
-            <input
-              value={totp}
-              onChange={(e) => setTotp(e.target.value)}
-              placeholder="6 หลัก"
-              inputMode="numeric"
               className="w-full rounded-lg border border-gray-300 px-3 py-2 font-mono text-sm focus:border-violet-500 focus:outline-none"
             />
           </div>

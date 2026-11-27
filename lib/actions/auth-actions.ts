@@ -9,13 +9,12 @@ export async function loginAction(
 ): Promise<{ error?: string; ok?: boolean; role?: string; doctorName?: string | null }> {
   const username = String(formData.get("username") ?? "").trim();
   const password = String(formData.get("password") ?? "");
-  const totp = String(formData.get("totp") ?? "").trim();
 
   try {
-    await signIn("credentials", { username, password, totp, redirect: false });
+    await signIn("credentials", { username, password, redirect: false });
   } catch (e) {
     if (e instanceof AuthError) {
-      return { error: "ชื่อผู้ใช้ รหัสผ่าน หรือรหัส MFA ไม่ถูกต้อง" };
+      return { error: "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง" };
     }
     throw e;
   }

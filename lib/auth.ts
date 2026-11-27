@@ -1,7 +1,6 @@
 import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
-import { TOTP } from "otpauth";
 import { prisma } from "./db";
 
 // ---------- types ----------
@@ -36,7 +35,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       credentials: {
         username: { label: "ชื่อผู้ใช้", type: "text" },
         password: { label: "รหัสผ่าน", type: "password" },
-        totp: { label: "รหัส MFA", type: "text" },
       },
       async authorize(creds) {
         const username = String(creds?.username ?? "").trim();
@@ -49,14 +47,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         });
         if (!user || !user.active) return null;
         if (!bcrypt.compareSync(password, user.passwordHash)) return null;
-
-        // MFA (TOTP) — บังคับเมื่อผู้ใช้เปิดใช้
-        if (user.totpEnabled && user.totpSecret) {
-          const token = String(creds?.totp ?? "").trim();
-          if (!token) return null;
-          const totp = new TOTP({ secret: user.totpSecret, digits: 6, period: 30, issuer: "Rajavej Checkup" });
-          if (totp.validate({ token, window: 1 }) === null) return null;
-        }
 
         return {
           id: user.id,
