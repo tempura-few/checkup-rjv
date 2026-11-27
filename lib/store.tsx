@@ -32,6 +32,7 @@ import {
   type MappingConfig,
 } from "./mapping";
 import type { MisQueueRow, MisResults } from "./mis/types";
+import { withPeResult } from "./pe";
 
 const LS_KEY = "checkup_txns_v3"; // v3: แพ็กเกจจริง + เกณฑ์ตามเพศ (ข้อมูลตัวอย่างเดิมถูกทิ้ง)
 const LS_MAP_KEY = "checkup_mapping_v3";
@@ -331,6 +332,8 @@ export function CheckupProvider({ children }: { children: ReactNode }) {
             ? {
                 ...t,
                 review: { ...review, reviewedAt: new Date().toLocaleString("th-TH") },
+                // ผลตรวจร่างกายจากฟอร์มแพทย์ แทนแถว "ตรวจร่างกายโดยแพทย์" ในผลตรวจ
+                results: review.pe ? withPeResult(t.results, review.pe) : t.results,
                 doctor,
                 signDoctor: signUrl,
                 step: t.step === "checklist" ? "signed" : t.step,

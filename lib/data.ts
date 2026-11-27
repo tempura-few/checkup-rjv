@@ -1,3 +1,4 @@
+import type { PhysicalExam } from "./pe";
 // ============================================================
 // Mock data + types — "Assumption" ตามโน้ต requirement
 // ข้อมูลทั้งหมดสมมติขึ้นเพื่อทำ prototype (ยังไม่ต่อ MIS จริง)
@@ -110,6 +111,7 @@ export type Transaction = {
     note: string; // ความเห็นแพทย์ — พิมพ์ลงรายงาน
     // ผลอ่าน EKG โดยแพทย์ (ภาพจาก PACS ดึงมาไม่ได้ — เจ้าหน้าที่แนบภาพ แพทย์อ่านผลเอง)
     ekg?: { result: "ปกติ" | "ผิดปกติ"; text: string };
+    pe?: PhysicalExam; // การตรวจร่างกายโดยแพทย์ (lib/pe.ts)
     reviewedAt?: string;
   };
 };

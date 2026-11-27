@@ -25,12 +25,15 @@ function diffResults(ours: { item: string; value: string }[], live: MisResults) 
   const b = new Map(live.items.map((r) => [r.item, r.value]));
   const out: { item: string; ours: string; mis: string }[] = [];
   for (const k of new Set([...a.keys(), ...b.keys()])) {
+    if (k === PE_ITEM) continue; // แพทย์บันทึกเองในระบบเรา ไม่เทียบกับ MIS
     if (a.get(k) !== b.get(k)) out.push({ item: k, ours: a.get(k) ?? "—", mis: b.get(k) ?? "(ไม่มีใน MIS)" });
   }
   return out;
 }
 import StepBadge, { FlagTag } from "@/components/StepBadge";
 import SignPad from "@/components/SignPad";
+import PhysicalExamForm from "@/components/PhysicalExamForm";
+import { PE_ITEM, emptyPe, peMissing, type PhysicalExam } from "@/lib/pe";
 
 export default function ReviewPage() {
   return (
@@ -50,6 +53,8 @@ function ReviewInner() {
   // ผลอ่าน EKG — แพทย์บันทึกเอง
   const [ekgResult, setEkgResult] = useState<"ปกติ" | "ผิดปกติ" | "">(t?.review?.ekg?.result ?? "");
   const [ekgText, setEkgText] = useState(t?.review?.ekg?.text ?? "");
+  // การตรวจร่างกาย — แพทย์บันทึกเอง
+  const [pe, setPe] = useState<PhysicalExam>(t?.review?.pe ?? emptyPe());
   // ตัวตนแพทย์มาจาก user ที่ login เท่านั้น — ไม่เลือกจาก dropdown
   const [sessionDoc, setSessionDoc] = useState<string | null>(null);
   useEffect(() => {
@@ -127,7 +132,7 @@ function ReviewInner() {
   const doctor = sessionDoc ?? "";
 
   const attention = useMemo(
-    () => (t ? t.results.filter((r) => r.flag !== "normal") : []),
+    () => (t ? t.results.filter((r) => r.flag !== "normal" && r.item !== PE_ITEM) : []),
     [t]
   );
   const acksDone = attention.every((r) => acks[r.item]);
@@ -140,6 +145,9 @@ function ReviewInner() {
   const canApprove = t.step === "checklist";
   const pendingItems = t.pending ?? [];
   // แพ็กเกจที่มี EKG ต้องอ่านผลก่อนอนุมัติ · ผิดปกติต้องระบุรายละเอียด
+  // แพ็กเกจที่มีตรวจร่างกาย ต้องบันทึกครบทุกระบบก่อนอนุมัติ
+  const needsPe = (config.packages[t.packageId] ?? []).includes(PE_ITEM);
+  const peDone = !needsPe || peMissing(pe).length === 0;
   const ekgDone = !pkg.hasEkg || ekgResult === "ปกติ" || (ekgResult === "ผิดปกติ" && ekgText.trim() !== "");
 
   // เคสถัดไปที่รอแพทย์ — ลำดับเดียวกับแท็บ "รอแพทย์" (ผิดปกติมากก่อน แล้วมาก่อนทำก่อน)
@@ -150,13 +158,18 @@ function ReviewInner() {
   const nextCase = queue[0];
 
   async function approve() {
-    if (!t || !signUrl || !acksDone || !ekgDone || !sessionDoc || misChanged) return;
+    if (!t || !signUrl || !acksDone || !ekgDone || !peDone || !sessionDoc || misChanged) return;
     // เทียบกับ MIS อีกรอบตอนกดเซ็น — กันกรณี LIS แก้ค่าระหว่างที่แพทย์กำลังอ่าน
     const latest = await checkMis();
     if (latest?.state === "changed") return;
     approveReview(
       t.id,
-      { acks, note, ...(pkg.hasEkg && ekgResult ? { ekg: { result: ekgResult, text: ekgText.trim() } } : {}) },
+      {
+        acks,
+        note,
+        ...(pkg.hasEkg && ekgResult ? { ekg: { result: ekgResult, text: ekgText.trim() } } : {}),
+        ...(needsPe ? { pe } : {}),
+      },
       sessionDoc,
       signUrl
     );
@@ -299,7 +312,7 @@ function ReviewInner() {
       )}
       {canApprove && sessionDoc && !done && (
         <div className="no-print mb-4 rounded-lg border border-violet-200 bg-violet-50 px-4 py-3 text-sm text-violet-800">
-          รายงานจะออกได้ก็ต่อเมื่อแพทย์ (1) รับทราบรายการผิดปกติครบทุกข้อ (2) e-sign อนุมัติในหน้านี้
+          รายงานจะออกได้ก็ต่อเมื่อแพทย์ (1) รับทราบรายการผิดปกติครบทุกข้อ (2) บันทึกการตรวจร่างกาย (และผลอ่าน EKG ถ้ามี) (3) e-sign อนุมัติในหน้านี้
         </div>
       )}
 
@@ -318,7 +331,9 @@ function ReviewInner() {
             </tr>
           </thead>
           <tbody>
-            {t.results.map((r) => (
+            {t.results
+              .filter((r) => !(needsPe && r.item === PE_ITEM)) // บันทึกในฟอร์มตรวจร่างกายด้านล่าง
+              .map((r) => (
               <tr
                 key={r.item}
                 className={`border-t border-gray-50 ${
@@ -488,6 +503,8 @@ function ReviewInner() {
         </section>
       )}
 
+      {needsPe && <PhysicalExamForm value={pe} onChange={setPe} disabled={approved || !sessionDoc} />}
+
       {/* ภาพ EKG ที่เจ้าหน้าที่แนบ — แพทย์ดูแล้วบันทึกผลอ่านเอง */}
       {pkg.hasEkg && (
         <section className="mt-4 rounded-xl border border-gray-200 bg-white p-5">
@@ -615,7 +632,7 @@ function ReviewInner() {
             ) : (
               <button
                 onClick={() => void approve()}
-                disabled={!acksDone || !ekgDone || !signUrl || !sessionDoc || misChanged || verifying}
+                disabled={!acksDone || !ekgDone || !peDone || !signUrl || !sessionDoc || misChanged || verifying}
                 className="rounded-lg bg-violet-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-violet-800 disabled:bg-gray-300"
               >
                 {pendingItems.length > 0 ? "✓ อนุมัติฉบับแรก (e-sign)" : "✓ อนุมัติผลตรวจ (e-sign)"}

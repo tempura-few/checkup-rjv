@@ -7,13 +7,17 @@ import {
   type Transaction,
 } from "@/lib/data";
 import { FlagTag } from "./StepBadge";
+import { PE_ITEM, PE_SYSTEMS } from "@/lib/pe";
 
 export default function ReportSheet({ t, draft }: { t: Transaction; draft?: boolean }) {
   const c = customerOf(t.hn);
   const pkg = packageOf(t.packageId);
   const pending = t.pending ?? [];
-  const groups = [...new Set([...t.results.map((r) => r.group), ...pending.map((p) => p.group)])];
   const abn = t.results.filter((r) => r.flag !== "normal");
+  const pe = t.review?.pe;
+  // มีฟอร์มตรวจร่างกาย → แสดงเป็นหัวข้อของตัวเอง ไม่ซ้ำในตารางผลแลป
+  const tableResults = pe ? t.results.filter((r) => r.item !== PE_ITEM) : t.results;
+  const groups = [...new Set([...tableResults.map((r) => r.group), ...pending.map((p) => p.group)])];
 
   return (
     <div className="print-sheet relative rounded-xl border border-gray-300 bg-white p-8 shadow-sm">
@@ -76,7 +80,7 @@ export default function ReportSheet({ t, draft }: { t: Transaction; draft?: bool
                     {g}
                   </td>
                 </tr>
-                {t.results
+                {tableResults
                   .filter((r) => r.group === g)
                   .map((r) => (
                     <tr
@@ -132,6 +136,35 @@ export default function ReportSheet({ t, draft }: { t: Transaction; draft?: bool
           </p>
         )}
       </section>
+
+      {/* การตรวจร่างกายโดยแพทย์ */}
+      {pe && (
+        <section className="mt-5">
+          <h2 className="mb-2 text-sm font-bold text-gray-800">การตรวจร่างกายโดยแพทย์</h2>
+          <table className="w-full border border-gray-300 text-sm">
+            <tbody>
+              {PE_SYSTEMS.map((s) => {
+                const f = pe.systems[s];
+                const bad = f && !f.normal;
+                return (
+                  <tr key={s} className={bad ? "bg-red-50/70" : ""}>
+                    <td className="w-64 border border-gray-300 px-2 py-1">{s}</td>
+                    <td className={`border border-gray-300 px-2 py-1 ${bad ? "font-semibold text-red-600" : ""}`}>
+                      {!f ? "—" : bad ? `ผิดปกติ — ${f.note}` : "ปกติ"}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {pe.diagnosis.trim() && (
+            <div className="mt-2 rounded border border-gray-300 px-3 py-2 text-xs">
+              <span className="font-semibold">การวินิจฉัย: </span>
+              {pe.diagnosis}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* EKG — ไฟล์ภาพจริงที่เจ้าหน้าที่แนบจากเครื่องตรวจ */}
       {pkg.hasEkg && (
