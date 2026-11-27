@@ -477,6 +477,23 @@ export function setMasterRegistry(r: typeof registry) {
 export function companyOf(id?: string): Company | undefined {
   return (registry.companies ?? COMPANIES).find((c) => c.id === id);
 }
+// ============================================================
+// Checklist พร้อมส่งแพทย์หรือยัง — ใช้ทั้งหน้า checklist และปุ่มส่งเป็นชุดในหน้าคิว
+//   ต้อง: เช็คครบทุกกลุ่ม (+ EKG ถ้าแพ็กเกจมี) · แนบภาพ EKG (ถ้ามี) · เจ้าหน้าที่ e-sign
+// ============================================================
+export function checklistStatus(t: Transaction) {
+  const pkg = packageOf(t.packageId);
+  const groups = [...new Set(t.results.map((r) => r.group))];
+  const rows = [...groups, ...(pkg.hasEkg ? ["EKG"] : [])];
+  const checked = rows.filter((k) => t.checks?.[k]).length;
+  const missing: string[] = [];
+  if (checked < rows.length) missing.push(`เช็คครบ (${checked}/${rows.length})`);
+  if (pkg.hasEkg && !t.ekgImage) missing.push("แนบภาพ EKG");
+  if (!t.signStaff) missing.push("เจ้าหน้าที่ e-sign");
+  const atChecklist = t.step === "pulled" || t.step === "summarized";
+  return { rows, checked, allChecked: checked === rows.length, missing, atChecklist, ready: atChecklist && missing.length === 0 };
+}
+
 export function packageOf(id: string): PackageDef {
   return (
     (registry.packages ?? PACKAGES).find((p) => p.id === id) ??

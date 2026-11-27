@@ -1,10 +1,10 @@
 "use client";
 
 import { Suspense, useRef, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { useCheckup } from "@/lib/store";
-import { customerOf, packageOf, companyOf } from "@/lib/data";
+import { checklistStatus, customerOf, packageOf, companyOf } from "@/lib/data";
 import SignPad from "@/components/SignPad";
 
 export default function ChecklistPage() {
@@ -17,7 +17,8 @@ export default function ChecklistPage() {
 
 function ChecklistInner() {
   const params = useParams<{ id: string }>();
-  const { txns, toggleCheck, saveSign, saveEkg } = useCheckup();
+  const { txns, toggleCheck, saveSign, saveEkg, sendToDoctor } = useCheckup();
+  const router = useRouter();
   const fileRef = useRef<HTMLInputElement>(null);
   const [ekgErr, setEkgErr] = useState("");
   const t = txns.find((x) => x.id === params.id);
@@ -51,9 +52,9 @@ function ChecklistInner() {
 
   const c = customerOf(t.hn);
   const pkg = packageOf(t.packageId);
-  const groups = [...new Set(t.results.map((r) => r.group))];
-  const rows = [...groups, ...(pkg.hasEkg ? ["EKG"] : [])];
-  const allChecked = rows.every((k) => t.checks?.[k]);
+  const st = checklistStatus(t);
+  const { rows, allChecked } = st;
+  const groups = rows.filter((k) => k !== "EKG");
   const waitingDoctor = t.step === "checklist";
 
   return (
@@ -216,7 +217,7 @@ function ChecklistInner() {
 
         {/* สรุปสถานะเช็ค */}
         <div className="mt-3 text-xs text-gray-500">
-          เช็คแล้ว {rows.filter((k) => t.checks?.[k]).length}/{rows.length} รายการ
+          เช็คแล้ว {st.checked}/{rows.length} รายการ
           {!allChecked && (
             <span className="no-print ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-amber-700">
               ยังไม่ครบ — เช็คให้ครบก่อนเซ็นอนุมัติ
@@ -237,6 +238,31 @@ function ChecklistInner() {
             </div>
           )}
         </div>
+
+        {/* ส่งให้แพทย์ — ขั้นสุดท้ายของเจ้าหน้าที่ */}
+        {st.atChecklist && (
+          <div className="no-print mt-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-teal-200 bg-teal-50 px-4 py-3">
+            <div className="text-xs text-teal-900">
+              {st.ready ? (
+                <b>พร้อมส่งให้แพทย์ตรวจทาน</b>
+              ) : (
+                <>
+                  ยังส่งให้แพทย์ไม่ได้ — ยังขาด: <b>{st.missing.join(", ")}</b>
+                </>
+              )}
+            </div>
+            <button
+              onClick={() => {
+                if (sendToDoctor(t.id)) router.push("/process?tab=checklist");
+              }}
+              disabled={!st.ready}
+              className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:bg-gray-300"
+            >
+              ส่งให้แพทย์ →
+            </button>
+          </div>
+        )}
+
 
         <footer className="mt-6 text-[10px] text-gray-400">
           พิมพ์จากระบบรายงานผลตรวจสุขภาพ (prototype) · ref: {t.id} · checkbox และ e-sign บันทึกในระบบ

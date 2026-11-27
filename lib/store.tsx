@@ -16,6 +16,7 @@ import {
   SEED_TRANSACTIONS,
   STEP_ORDER,
   autoAdvance,
+  checklistStatus,
   setMasterRegistry,
   txnId,
   type PackageDef,
@@ -53,6 +54,8 @@ type Ctx = {
   txns: Transaction[];
   ready: boolean;
   advance: (id: string) => void;
+  // เจ้าหน้าที่ทำ checklist ครบ → ส่งให้แพทย์ (ขั้น "checklist" = รอแพทย์) · คืน false ถ้ายังไม่พร้อม
+  sendToDoctor: (id: string) => boolean;
   sign: (id: string, doctor: string) => void;
   issue: (id: string) => void;
   toggleCheck: (id: string, key: string) => void;
@@ -205,6 +208,16 @@ export function CheckupProvider({ children }: { children: ReactNode }) {
     setTxns((prev) => prev.map((t) => (t.id === id ? { ...t, step: "issued" } : t)));
   }, []);
 
+  const sendToDoctor = useCallback(
+    (id: string) => {
+      const t = txns.find((x) => x.id === id);
+      if (!t || !checklistStatus(t).ready) return false;
+      setTxns((prev) => prev.map((x) => (x.id === id ? { ...x, step: "checklist" } : x)));
+      return true;
+    },
+    [txns, setTxns]
+  );
+
   const toggleCheck = useCallback((id: string, key: string) => {
     setTxns((prev) =>
       prev.map((t) =>
@@ -346,8 +359,8 @@ export function CheckupProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ txns, ready, advance, sign, issue, toggleCheck, saveSign, saveEkg, startAssessment, refreshSnapshot, addAddendum, config, setConfig, masterTick, approveReview }),
-    [txns, ready, advance, sign, issue, toggleCheck, saveSign, saveEkg, startAssessment, refreshSnapshot, addAddendum, config, setConfig, masterTick, approveReview]
+    () => ({ txns, ready, advance, sendToDoctor, sign, issue, toggleCheck, saveSign, saveEkg, startAssessment, refreshSnapshot, addAddendum, config, setConfig, masterTick, approveReview }),
+    [txns, ready, advance, sendToDoctor, sign, issue, toggleCheck, saveSign, saveEkg, startAssessment, refreshSnapshot, addAddendum, config, setConfig, masterTick, approveReview]
   );
 
   return <CheckupCtx.Provider value={value}>{children}</CheckupCtx.Provider>;

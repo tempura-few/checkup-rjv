@@ -9,6 +9,7 @@ import { completenessOf, type Completeness } from "@/lib/mapping";
 import type { MisQueueRow } from "@/lib/mis/types";
 import {
   DOCTOR_SESSION_KEY,
+  checklistStatus,
   companyOf,
   customerOf,
   getAllCompanies,
@@ -98,7 +99,8 @@ export default function ProcessPage() {
 }
 
 function ProcessInner() {
-  const { txns, advance, startAssessment, config } = useCheckup();
+  const { txns, sendToDoctor, startAssessment, config } = useCheckup();
+  const [actionInfo, setActionInfo] = useState<string | null>(null);
   const live = useMisQueue();
   const [starting, setStarting] = useState<Set<string>>(new Set());
   const [actionError, setActionError] = useState<string | null>(null);
@@ -228,6 +230,8 @@ function ProcessInner() {
   // เลือกทำเป็นชุดได้เฉพาะแท็บ "รอ Checklist"
   const bulk = tab === "checklist" && !sessionDoc;
   const selectedRows = rows.filter((t) => selected.has(t.id));
+  const readyIds = new Set(txns.filter((t) => checklistStatus(t).ready).map((t) => t.id));
+  const selectedReady = selectedRows.filter((t) => readyIds.has(t.id)).length;
   const pageAllSelected = pageRows.length > 0 && pageRows.every((t) => selected.has(t.id));
 
   function resetView() {
@@ -278,14 +282,20 @@ function ProcessInner() {
     const id = await begin(row);
     if (id) router.push(`/checklist/${id}`);
   }
-  async function markPrinted() {
+  // ส่งให้แพทย์เป็นชุด — ส่งเฉพาะเคสที่ checklist ครบ + แนบ EKG + เจ้าหน้าที่ e-sign แล้ว
+  function sendSelected() {
     setActionError(null);
+    const skipped: string[] = [];
+    let sent = 0;
     for (const t of selectedRows) {
-      const row = liveRows.get(t.id);
-      const id = row ? await begin(row) : t.id;
-      if (id) advance(id);
+      const stored = txns.find((x) => x.id === t.id);
+      const why = !stored ? ["ยังไม่ได้เริ่มใบประเมิน"] : checklistStatus(stored).missing;
+      if (stored && sendToDoctor(stored.id)) sent++;
+      else skipped.push(`#${String(t.txn).padStart(3, "0")} ${customerOf(t.hn).name} (ขาด: ${why.join(", ")})`);
     }
     setSelected(new Set());
+    setActionInfo(sent ? `ส่งให้แพทย์แล้ว ${sent} ราย` : null);
+    if (skipped.length) setActionError(`ส่งไม่ได้ ${skipped.length} ราย — ${skipped.join(" · ")}`);
   }
   function sortBy(key: SortKey) {
     setSort((s) => (s?.key === key ? (s.dir === 1 ? { key, dir: -1 } : null) : { key, dir: 1 }));
@@ -327,6 +337,9 @@ function ProcessInner() {
         )}
       </div>
 
+      {actionInfo && (
+        <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-800">✓ {actionInfo}</div>
+      )}
       {(live.error || actionError) && (
         <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
           {live.error && <div>⚠️ {live.error} — แสดงเฉพาะงานที่เริ่มใบประเมินแล้ว · ลองใหม่อัตโนมัติ</div>}
@@ -449,10 +462,12 @@ function ProcessInner() {
             ยกเลิกเลือก
           </button>
           <button
-            onClick={markPrinted}
-            className="ml-auto rounded-lg bg-teal-700 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-teal-800"
+            onClick={sendSelected}
+            disabled={selectedReady === 0}
+            title="ส่งเฉพาะเคสที่เช็คครบ แนบ EKG (ถ้ามี) และเจ้าหน้าที่ e-sign แล้ว"
+            className="ml-auto rounded-lg bg-teal-700 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-teal-800 disabled:bg-gray-300"
           >
-            ✓ ทำเครื่องหมายพิมพ์ Checklist แล้ว ({selectedRows.length})
+            ส่งให้แพทย์ → ({selectedReady}/{selectedRows.length} พร้อม)
           </button>
         </div>
       )}
@@ -553,6 +568,11 @@ function ProcessInner() {
                   </td>
                   <td className="px-3 py-2">
                     <StepBadge step={t.step} />
+                    {readyIds.has(t.id) && (
+                      <div className="mt-1 inline-block rounded-full bg-teal-100 px-2 py-0.5 text-[11px] font-medium whitespace-nowrap text-teal-800">
+                        ✓ checklist ครบ · พร้อมส่งแพทย์
+                      </div>
+                    )}
                     {needsAddendum.has(t.id) && (
                       <div className="mt-1 inline-block rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-medium whitespace-nowrap text-violet-800">
                         รอแพทย์เซ็นฉบับเพิ่มเติม
