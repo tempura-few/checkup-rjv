@@ -1,20 +1,23 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { logoutAction } from "@/lib/actions/auth-actions";
 import { DOCTOR_SESSION_KEY, MIS_VERSION } from "@/lib/data";
 import type { SessionUser } from "@/lib/auth";
+import { Icon, type IconName } from "@/components/Icons";
 
 // staffOnly = ซ่อนสำหรับแพทย์ · doctorOnly = แสดงเฉพาะแพทย์
-const LINKS: { href: string; label: string; icon: string; staffOnly?: boolean; doctorOnly?: boolean }[] = [
-  { href: "/mywork", label: "งานของฉัน", icon: "🩺", doctorOnly: true },
-  { href: "/", label: "Dashboard", icon: "📊", staffOnly: true },
-  { href: "/master", label: "Master Data", icon: "🗂", staffOnly: true },
-  { href: "/mapping", label: "ตั้งค่า Mapping MIS", icon: "🔌", staffOnly: true },
-  { href: "/process", label: "Process / คิวงาน", icon: "🔄" },
-  { href: "/report", label: "รายงานรายบุคคล", icon: "📄" },
-  { href: "/company", label: "รายงานบริษัท (Excel)", icon: "🏢", staffOnly: true },
+const LINKS: { href: string; label: string; icon: IconName; staffOnly?: boolean; doctorOnly?: boolean }[] = [
+  { href: "/mywork", label: "งานของฉัน", icon: "stethoscope", doctorOnly: true },
+  { href: "/", label: "Dashboard", icon: "dashboard", staffOnly: true },
+  { href: "/insights", label: "สถิติ & ข้อมูลเชิงลึก", icon: "chart", staffOnly: true },
+  { href: "/master", label: "Master Data", icon: "database", staffOnly: true },
+  { href: "/mapping", label: "ตั้งค่า Mapping MIS", icon: "plug", staffOnly: true },
+  { href: "/process", label: "Process / คิวงาน", icon: "process" },
+  { href: "/report", label: "รายงานรายบุคคล", icon: "report" },
+  { href: "/company", label: "รายงานบริษัท (Excel)", icon: "building", staffOnly: true },
 ];
 
 const ROLE_LABEL: Record<SessionUser["role"], string> = {
@@ -25,62 +28,127 @@ const ROLE_LABEL: Record<SessionUser["role"], string> = {
 
 export default function Nav({ user }: { user: SessionUser }) {
   const pathname = usePathname();
+  const [open, setOpen] = useState(false);
   const isDoctor = user.role === "DOCTOR";
   const links = LINKS.filter((l) => (isDoctor ? !l.staffOnly : !l.doctorOnly));
 
-  return (
-    <aside className="no-print flex w-60 shrink-0 flex-col border-r border-gray-200 bg-white">
-      <div className="border-b border-gray-100 px-5 py-5">
-        <div className="text-lg font-bold text-teal-700">ราชเวช</div>
-        <div className="text-xs text-gray-500">ระบบรายงานผลตรวจสุขภาพ</div>
-        <div className="mt-2 inline-block rounded bg-gray-100 px-2 py-0.5 text-[10px] font-mono text-gray-500">
-          {MIS_VERSION}
+  const content = (
+    <>
+      {/* ชื่อระบบ */}
+      <div className="flex items-center gap-3 px-5 pb-4 pt-6">
+        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white text-teal-700 shadow-md">
+          <Icon name="pulse" size={24} />
+        </span>
+        <div className="min-w-0">
+          <div className="text-lg font-bold leading-tight">ราชเวช</div>
+          <div className="text-[11px] leading-tight text-white/80">ระบบรายงานผลตรวจสุขภาพ</div>
         </div>
       </div>
-      <nav className="p-3">
+
+      {/* เมนู */}
+      <nav className="flex-1 overflow-y-auto px-3 py-2">
         {links.map((l) => {
           const active = l.href === "/" ? pathname === "/" : pathname.startsWith(l.href);
           return (
             <Link
               key={l.href}
+              onClick={() => setOpen(false)}
               href={l.href}
-              className={`mb-1 flex items-center gap-2 rounded-lg px-3 py-2 text-sm ${
-                active
-                  ? "bg-teal-50 font-semibold text-teal-800"
-                  : "text-gray-600 hover:bg-gray-50"
+              aria-current={active ? "page" : undefined}
+              className={`group mb-1.5 flex items-center gap-3 rounded-2xl px-2.5 py-2 text-sm transition ${
+                active ? "bg-white font-semibold text-[#0e4a9a] shadow-sm" : "font-medium text-white/90 border border-white/10 hover:bg-white/15"
               }`}
             >
-              <span aria-hidden>{l.icon}</span>
-              {l.label}
+              <span
+                className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl transition ${
+                  active ? "bg-[#0e4a9a] text-white" : "bg-white/15 text-white group-hover:bg-white/20"
+                }`}
+              >
+                <Icon name={l.icon} size={19} />
+              </span>
+              <span className="leading-tight">{l.label}</span>
             </Link>
           );
         })}
       </nav>
-      <div className="mt-auto border-t border-gray-100 px-5 py-3">
-        <div className="flex items-center justify-between gap-2 text-xs">
-          <span className="truncate font-semibold text-violet-700" title={user.name}>
-            🩺 {user.name}
-            <span className="ml-1 rounded bg-violet-100 px-1.5 py-0.5 text-[10px] font-normal text-violet-600">
-              {ROLE_LABEL[user.role]}
-            </span>
+
+      {/* ผู้ใช้ + ออกจากระบบ */}
+      <div className="m-3 rounded-2xl bg-white/15 p-3">
+        <div className="flex items-center gap-2.5">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white text-sm font-bold text-teal-700">
+            {user.name.replace(/^(นพ\.|พญ\.|นาย|นาง|นางสาว)\s*/, "").charAt(0)}
           </span>
-          <button
-            type="button"
-            onClick={() => {
-              sessionStorage.removeItem(DOCTOR_SESSION_KEY);
-              logoutAction();
-            }}
-            className="shrink-0 text-gray-400 hover:underline"
-          >
-            ออก
-          </button>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-sm font-semibold" title={user.name}>
+              {user.name}
+            </div>
+            <div className="text-[11px] text-white/85">{ROLE_LABEL[user.role]}</div>
+          </div>
         </div>
+        <button
+          type="button"
+          onClick={() => {
+            sessionStorage.removeItem(DOCTOR_SESSION_KEY);
+            logoutAction();
+          }}
+          className="mt-2.5 flex w-full items-center justify-center gap-2 rounded-xl bg-white/90 px-3 py-1.5 text-xs font-semibold text-teal-800 transition hover:bg-white"
+        >
+          <Icon name="logout" size={16} />
+          ออกจากระบบ
+        </button>
       </div>
-      <div className="px-5 pb-5 text-[10px] leading-4 text-gray-400">
-        Prototype ยกเครื่องขึ้น DB จริง
-        <br />
-        (Auth + RBAC + audit)
-      </div>
-    </aside>
+      <div className="px-5 pb-4 text-center font-mono text-[10px] text-white/70">{MIS_VERSION}</div>
+    </>
+  );
+
+  return (
+    <>
+      {/* มือถือ/แท็บเล็ตเล็ก: แถบบน + ลิ้นชักเมนู */}
+      <header className="no-print sticky top-0 z-40 flex items-center gap-3 px-4 py-2.5 text-white shadow-md lg:hidden"
+        style={{ background: "linear-gradient(180deg,#1d6fd8 0%,#1259bd 50%,#0d4296 100%)" }}>
+        <button
+          type="button"
+          aria-label="เปิดเมนู"
+          onClick={() => setOpen(true)}
+          className="grid h-10 w-10 place-items-center rounded-xl bg-white/15 text-white active:bg-white/25"
+        >
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" />
+          </svg>
+        </button>
+        <span className="grid h-9 w-9 place-items-center rounded-xl bg-white text-teal-700">
+          <Icon name="pulse" size={20} />
+        </span>
+        <span className="text-base font-bold">ราชเวช</span>
+        <span className="ml-auto max-w-[40%] truncate text-xs text-white/90">{user.name}</span>
+      </header>
+      {open && (
+        <div className="no-print fixed inset-0 z-50 lg:hidden">
+          <div className="absolute inset-0 bg-black/40" onClick={() => setOpen(false)} />
+          <aside
+            className="absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col overflow-hidden rounded-r-[28px] text-white shadow-2xl"
+            style={{ background: "linear-gradient(180deg,#1d6fd8 0%,#1259bd 50%,#0d4296 100%)" }}
+          >
+            <button
+              type="button"
+              aria-label="ปิดเมนู"
+              onClick={() => setOpen(false)}
+              className="absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-full bg-white/15 text-white"
+            >
+              ✕
+            </button>
+{content}
+          </aside>
+        </div>
+      )}
+
+      {/* จอใหญ่: แถบข้างลอย */}
+      <aside
+        className="no-print sticky top-4 hidden h-[calc(100vh-2rem)] w-64 shrink-0 flex-col overflow-hidden rounded-[28px] text-white shadow-xl shadow-slate-900/20 lg:flex"
+        style={{ background: "linear-gradient(180deg,#1d6fd8 0%,#1259bd 50%,#0d4296 100%)" }}
+      >
+{content}
+      </aside>
+    </>
   );
 }

@@ -1,5 +1,7 @@
 "use client";
 
+import { Ico } from "@/components/Icons";
+import PageHeader from "@/components/PageHeader";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -306,7 +308,7 @@ function ProcessInner() {
   const pkgIds = useMemo(() => [...new Set(scoped.map((t) => t.packageId))].sort(), [scoped]);
   const filterActive = q || company !== "all" || pkg !== "all" || date !== "all";
 
-  const th = "px-3 py-2 text-left text-xs font-semibold text-gray-500 whitespace-nowrap";
+  const th = "px-3 py-3 text-left text-xs font-bold text-[#0e4a9a] whitespace-nowrap";
   const sortTh = (k: SortKey, children: string, className = "") => (
     <th key={k} className={`${th} ${className}`}>
       <button onClick={() => sortBy(k)} className="inline-flex items-center gap-1 hover:text-gray-800">
@@ -318,37 +320,47 @@ function ProcessInner() {
 
   return (
     <div className="mx-auto max-w-7xl">
-      <div className="flex flex-wrap items-end justify-between gap-2">
-        <div>
-          <h1 className="text-2xl font-bold">คิวงาน</h1>
-          <p className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-gray-500">
+      <PageHeader
+        icon="process"
+        tone="blue"
+        title="คิวงาน"
+        subtitle={
+          <span className="inline-flex flex-wrap items-center gap-x-2">
             <span className={`inline-block h-2 w-2 rounded-full ${live.error ? "bg-red-500" : "bg-emerald-500"}`} />
             คิววันนี้อ่านสดจาก {live.source || "MIS"} (อ่านอย่างเดียว · ทุก {MIS_POLL_MS / 1000} วิ)
             {live.fetchedAt && <span>· อัปเดต {live.fetchedAt.toLocaleTimeString("th-TH")}</span>}
-            <button onClick={live.refresh} disabled={live.loading} className="text-teal-700 underline disabled:opacity-50">
-              {live.loading ? "กำลังโหลด…" : "⟳ รีเฟรช"}
-            </button>
-          </p>
-        </div>
-        {sessionDoc && (
-          <span className="rounded-lg border border-violet-200 bg-violet-50 px-3 py-1.5 text-xs text-violet-800">
-            🩺 {sessionDoc} — เห็นเฉพาะคิวที่รอคุณ + ผลที่คุณอนุมัติ
           </span>
-        )}
-      </div>
+        }
+        actions={
+          <>
+            {sessionDoc && (
+              <span className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-medium text-[#0e4a9a]">
+                {sessionDoc} — เห็นเฉพาะคิวที่รอคุณ + ผลที่คุณอนุมัติ
+              </span>
+            )}
+            <button
+              onClick={live.refresh}
+              disabled={live.loading}
+              className="rounded-xl bg-[#1259bd] px-4 py-2.5 text-sm font-bold text-white shadow-md shadow-blue-700/25 hover:bg-[#0e4a9a] disabled:opacity-50"
+            >
+              {live.loading ? "กำลังโหลด…" : "รีเฟรชคิว"}
+            </button>
+          </>
+        }
+      />
 
       {actionInfo && (
-        <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-800">✓ {actionInfo}</div>
+        <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-800">✓ {actionInfo}</div>
       )}
       {(live.error || actionError) && (
         <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
-          {live.error && <div>⚠️ {live.error} — แสดงเฉพาะงานที่เริ่มใบประเมินแล้ว · ลองใหม่อัตโนมัติ</div>}
-          {actionError && <div>⚠️ {actionError}</div>}
+          {live.error && <div><Ico name="alert" />{live.error} — แสดงเฉพาะงานที่เริ่มใบประเมินแล้ว · ลองใหม่อัตโนมัติ</div>}
+          {actionError && <div><Ico name="alert" />{actionError}</div>}
         </div>
       )}
 
       {/* แท็บตามขั้น + จำนวน */}
-      <div className="mt-4 flex gap-1 overflow-x-auto border-b border-gray-200">
+      <div className="mt-4 flex gap-2 overflow-x-auto rounded-2xl bg-white p-2 shadow-sm ring-1 ring-[#e5e7eb]">
         {TABS.map((tb) => {
           const active = tb.key === tab;
           const urgent = ["checklist", "doctor", "issue"].includes(tb.key) && counts[tb.key] > 0;
@@ -356,14 +368,15 @@ function ProcessInner() {
             <button
               key={tb.key}
               onClick={() => goTab(tb.key)}
-              className={`-mb-px flex shrink-0 items-center gap-2 border-b-2 px-3 py-2 text-sm whitespace-nowrap ${
-                active ? "border-teal-600 font-semibold text-teal-800" : "border-transparent text-gray-500 hover:text-gray-800"
+              className={`flex shrink-0 items-center gap-2 rounded-xl px-4 py-2.5 text-sm whitespace-nowrap transition ${
+                active ? "font-bold text-white shadow-md shadow-blue-700/25" : "font-medium text-gray-600 hover:bg-[#eef4fd]"
               }`}
+              style={active ? { background: "linear-gradient(135deg,#2a7fe8,#1259bd)" } : undefined}
             >
               {tb.label}
               <span
                 className={`rounded-full px-2 py-0.5 text-xs tabular-nums ${
-                  active ? "bg-teal-600 text-white" : urgent ? "bg-amber-100 text-amber-800" : "bg-gray-100 text-gray-500"
+                  active ? "bg-white/25 text-white" : urgent ? "bg-[#ffe9c2] text-[#b86e00]" : "bg-[#eef4fd] text-[#1259bd]"
                 }`}
               >
                 {counts[tb.key]}
@@ -374,7 +387,7 @@ function ProcessInner() {
       </div>
 
       {/* ค้นหา + ตัวกรอง */}
-      <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+      <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl bg-white p-3 text-sm shadow-sm ring-1 ring-[#e5e7eb]">
         <input
           value={q}
           onChange={(e) => {
@@ -382,7 +395,7 @@ function ProcessInner() {
             resetView();
           }}
           placeholder="ค้นหา HN, ชื่อ, TXN, บริษัท…"
-          className="w-full rounded-lg border border-gray-300 bg-white px-3 py-1.5 sm:w-72"
+          className="w-full rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm bg-white px-3 py-1.5 sm:w-72"
         />
         <select
           value={company}
@@ -390,7 +403,7 @@ function ProcessInner() {
             setCompany(e.target.value);
             resetView();
           }}
-          className="rounded-lg border border-gray-300 bg-white px-2 py-1.5"
+          className="rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm bg-white px-2 py-1.5"
         >
           <option value="all">ทุกบริษัท</option>
           <option value="none">บุคคล (ไม่มีบริษัท)</option>
@@ -406,7 +419,7 @@ function ProcessInner() {
             setPkg(e.target.value);
             resetView();
           }}
-          className="rounded-lg border border-gray-300 bg-white px-2 py-1.5"
+          className="rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm bg-white px-2 py-1.5"
         >
           <option value="all">ทุก Package</option>
           {pkgIds.map((id) => (
@@ -421,7 +434,7 @@ function ProcessInner() {
             setDate(e.target.value);
             resetView();
           }}
-          className="rounded-lg border border-gray-300 bg-white px-2 py-1.5"
+          className="rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm bg-white px-2 py-1.5"
         >
           <option value="all">ทุกวันที่</option>
           {dates.map((d) => (
@@ -465,7 +478,7 @@ function ProcessInner() {
             onClick={sendSelected}
             disabled={selectedReady === 0}
             title="ส่งเฉพาะเคสที่เช็คครบ แนบ EKG (ถ้ามี) และเจ้าหน้าที่ e-sign แล้ว"
-            className="ml-auto rounded-lg bg-teal-700 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-teal-800 disabled:bg-gray-300"
+            className="ml-auto rounded-xl bg-[#1259bd] px-4 py-2 text-sm font-bold text-white shadow-md shadow-blue-700/25 hover:bg-[#0e4a9a] disabled:bg-gray-300"
           >
             ส่งให้แพทย์ → ({selectedReady}/{selectedRows.length} พร้อม)
           </button>
@@ -473,9 +486,9 @@ function ProcessInner() {
       )}
 
       {/* ตาราง */}
-      <div className="mt-3 overflow-x-auto rounded-xl border border-gray-200 bg-white">
+      <div className="mt-4 overflow-x-auto rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm">
         <table className="w-full text-sm">
-          <thead className="border-b border-gray-200 bg-gray-50">
+          <thead className="border-b border-[#e3ebf7] bg-[#eef4fd]">
             <tr>
               {bulk && (
                 <th className="w-10 px-3 py-2">
@@ -509,7 +522,7 @@ function ProcessInner() {
                   className={`${isLive && t.step === "registered" ? "cursor-default" : "cursor-pointer"} border-b border-gray-100 last:border-0 hover:bg-teal-50/50 ${isSel ? "bg-teal-50" : ""}`}
                 >
                   {bulk && (
-                    <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
+                    <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
                       <input
                         type="checkbox"
                         aria-label={`เลือก TXN ${t.txn}`}
@@ -518,12 +531,12 @@ function ProcessInner() {
                       />
                     </td>
                   )}
-                  <td className="px-3 py-2 whitespace-nowrap">
+                  <td className="px-3 py-3 whitespace-nowrap">
                     <span className="font-mono text-xs">#{String(t.txn).padStart(3, "0")}</span>
                     <span className="ml-1.5 font-mono text-[11px] text-gray-400">{t.date.slice(5)}</span>
                   </td>
-                  <td className="px-3 py-2 font-mono text-xs whitespace-nowrap text-gray-500">{t.hn}</td>
-                  <td className="px-3 py-2 font-medium whitespace-nowrap">
+                  <td className="px-3 py-3 font-mono text-xs whitespace-nowrap text-gray-500">{t.hn}</td>
+                  <td className="px-3 py-3 font-medium whitespace-nowrap">
                     {isLive ? (
                       <span>{nameOf(t)}</span>
                     ) : (
@@ -541,7 +554,7 @@ function ProcessInner() {
                       {packageOf(t.packageId)?.short ?? t.packageId}
                     </span>
                   </td>
-                  <td className="px-3 py-2 whitespace-nowrap">
+                  <td className="px-3 py-3 whitespace-nowrap">
                     {isLive && t.step === "registered" && comp && (
                       <MissingNote comp={comp} misSaysReady={!!liveRows.get(t.id)?.resultsReady} />
                     )}
@@ -566,7 +579,7 @@ function ProcessInner() {
                       </div>
                     )}
                   </td>
-                  <td className="px-3 py-2">
+                  <td className="px-3 py-3">
                     <StepBadge step={t.step} />
                     {readyIds.has(t.id) && (
                       <div className="mt-1 inline-block rounded-full bg-teal-100 px-2 py-0.5 text-[11px] font-medium whitespace-nowrap text-teal-800">
@@ -592,7 +605,7 @@ function ProcessInner() {
             {pageRows.length === 0 && (
               <tr>
                 <td colSpan={9} className="px-3 py-12 text-center text-sm text-gray-400">
-                  {filterActive ? "ไม่มีรายการตามตัวกรอง" : `ไม่มีงานในแท็บ “${tabDef.label}” 🎉`}
+                  {filterActive ? "ไม่มีรายการตามตัวกรอง" : `ไม่มีงานในแท็บ “${tabDef.label}” `}
                 </td>
               </tr>
             )}
@@ -610,7 +623,7 @@ function ProcessInner() {
             <button
               disabled={curPage === 0}
               onClick={() => setPage(curPage - 1)}
-              className="rounded-lg border border-gray-300 bg-white px-3 py-1 disabled:opacity-40"
+              className="rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm bg-white px-3 py-1 disabled:opacity-40"
             >
               ← ก่อนหน้า
             </button>
@@ -620,7 +633,7 @@ function ProcessInner() {
             <button
               disabled={curPage >= pageCount - 1}
               onClick={() => setPage(curPage + 1)}
-              className="rounded-lg border border-gray-300 bg-white px-3 py-1 disabled:opacity-40"
+              className="rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm bg-white px-3 py-1 disabled:opacity-40"
             >
               ถัดไป →
             </button>
@@ -641,7 +654,7 @@ function MissingNote({ comp, misSaysReady }: { comp: Completeness; misSaysReady:
         ผลออก {comp.received}/{comp.expected}
       </div>
       <div className={misSaysReady ? "font-semibold text-red-600" : "text-amber-700"} title={names.join(", ")}>
-        {misSaysReady ? "⚠ MIS แจ้งครบ แต่ขาด: " : "ขาด: "}
+        {misSaysReady ? "MIS แจ้งครบ แต่ขาด: " : "ขาด: "}
         {shown}
       </div>
     </div>

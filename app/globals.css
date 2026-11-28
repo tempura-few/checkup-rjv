@@ -2,7 +2,7 @@
 
 :root {
   --background: #f5f7fa;
-  --foreground: #111827;
+  --foreground: #14233b;
 }
 
 @theme inline {
@@ -10,11 +10,110 @@
   --color-foreground: var(--foreground);
 }
 
+/* ---------- ธีม: น้ำเงินโรงพยาบาล (โทนราชเวชเชียงใหม่) สบายตา ทันสมัย ---------- */
+/* สีหลักของระบบ (เดิม violet/teal) รวมเป็นสเกลเดียวกัน — เปลี่ยนสีทั้งระบบได้ที่นี่ที่เดียว */
+:root {
+  --brand-50: #eff6ff;
+  --brand-100: #dbeafe;
+  --brand-200: #bfdbfe;
+  --brand-300: #8fbdf5;
+  --brand-400: #4f95ea;
+  --brand-500: #1f6fd6;
+  --brand-600: #1259bd;
+  --brand-700: #0e4a9a;
+  --brand-800: #0b3b7a;
+  --brand-900: #0a2d5c;
+  --color-violet-50: var(--brand-50);
+  --color-violet-100: var(--brand-100);
+  --color-violet-200: var(--brand-200);
+  --color-violet-300: var(--brand-300);
+  --color-violet-400: var(--brand-400);
+  --color-violet-500: var(--brand-500);
+  --color-violet-600: var(--brand-600);
+  --color-violet-700: var(--brand-700);
+  --color-violet-800: var(--brand-800);
+  --color-violet-900: var(--brand-900);
+  --color-blue-50: var(--brand-50);
+  --color-blue-100: var(--brand-100);
+  --color-blue-200: var(--brand-200);
+  --color-blue-300: var(--brand-300);
+  --color-blue-400: var(--brand-400);
+  --color-blue-500: var(--brand-500);
+  --color-blue-600: var(--brand-600);
+  --color-blue-700: var(--brand-700);
+  --color-blue-800: var(--brand-800);
+  --color-blue-900: var(--brand-900);
+  --color-teal-50: var(--brand-50);
+  --color-teal-100: var(--brand-100);
+  --color-teal-200: var(--brand-200);
+  --color-teal-300: var(--brand-300);
+  --color-teal-400: var(--brand-400);
+  --color-teal-500: var(--brand-500);
+  --color-teal-600: var(--brand-600);
+  --color-teal-700: var(--brand-700);
+  --color-teal-800: var(--brand-800);
+  --color-teal-900: var(--brand-900);
+}
+
 body {
-  background: var(--background);
+  background: #f3f6fb;
   color: var(--foreground);
-  font-family: -apple-system, "Sarabun", "IBM Plex Sans Thai", "Thonburi",
-    "Leelawadee UI", "Noto Sans Thai", "Segoe UI", Tahoma, sans-serif;
+  font-family: var(--font-thai), "Noto Sans Thai", "Sarabun", "Leelawadee UI", "Segoe UI", Tahoma, sans-serif;
+}
+
+/* การ์ดบนหน้าจอ: มุมโค้งใหญ่ ขอบจาง เงานุ่ม (ไม่กระทบตอนพิมพ์) */
+@media screen {
+  main .rounded-xl.bg-white {
+    border-radius: 1.25rem;
+    border-color: #e5e7eb;
+    box-shadow:
+      0 1px 2px rgba(15, 39, 73, 0.05),
+      0 10px 28px -12px rgba(15, 39, 73, 0.10);
+  }
+  main .text-gray-300 { color: #8b97a8; }
+  main .text-gray-400 { color: #667286; }
+  main .text-gray-500 { color: #4f5b6d; }
+  main .text-gray-600 { color: #3d4859; }
+  main h1 {
+    color: #0e4a9a;
+    letter-spacing: -0.01em;
+  }
+  main table thead {
+    letter-spacing: 0.01em;
+    background-color: #f3f4f6;
+  }
+  main table tbody tr:hover {
+    background-color: #f7f8f9;
+  }
+  main input:not([type="checkbox"]):not([type="radio"]),
+  main select,
+  main textarea {
+    border-radius: 0.75rem;
+    border-color: #c5d2e3;
+    background-color: #ffffff;
+  }
+  main input:focus,
+  main select:focus,
+  main textarea:focus {
+    outline: none;
+    border-color: #1f6fd6;
+    box-shadow: 0 0 0 3px rgba(61, 102, 154, 0.2);
+  }
+  main button.rounded-lg,
+  main a.rounded-lg {
+    border-radius: 0.8rem;
+  }
+  main .rounded-xl.border:not(.bg-white) {
+    border-radius: 1.25rem;
+  }
+  main button,
+  main a {
+    transition-property: background-color, border-color, color, box-shadow, transform;
+    transition-duration: 150ms;
+  }
+  main button:not(:disabled):active {
+    transform: translateY(0.5px);
+  }
 }
 
 /* ---------- Print (ออกรายงานเป็น PDF ผ่าน print dialog) ---------- */
@@ -32,24 +131,66 @@ body {
     padding: 0 !important;
     max-width: 100% !important;
   }
+  /* เปลี่ยนชื่อหน้า (page: ekg) บังคับขึ้นหน้าใหม่อยู่แล้ว — ห้ามใส่ break-before ซ้ำ ไม่งั้นได้หน้าว่าง */
+  .report-wrap {
+    max-width: none !important;
+  }
+  /* หน้า EKG แนวนอน: จัดกลางหน้ากระดาษทั้งแนวตั้งและแนวนอน */
   .ekg-page {
     page: ekg;
-    break-before: page;
-    page-break-before: always;
+    margin: 0 !important;
+    height: 192mm; /* A4 แนวนอน 210mm − ขอบบนล่าง 8mm×2 (เผื่อ 2mm) */
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    break-inside: avoid;
+    text-align: center;
   }
-  .ekg-page h2 {
+  .ekg-page > * {
+    width: 100%;
+  }
+  .ekg-page .ekg-title {
+    display: block !important;
+    margin: 0 0 2mm !important;
+    font-size: 18px !important;
+    color: #0b5560 !important;
+  }
+  .ekg-page .ekg-sub {
     display: none !important;
   }
+  .ekg-page .ekg-id {
+    display: block !important;
+    margin-bottom: 6mm;
+    font-size: 12px;
+    color: #4b5563;
+  }
+  .ekg-page > .rounded {
+    display: inline-block;
+    width: auto;
+    margin: 0 auto 5mm !important;
+    padding: 2mm 6mm !important;
+    font-size: 13px !important;
+  }
   .ekg-page .ekg-box {
-    border: none !important;
+    border: 1px solid #d1d5db !important;
     background: #ffffff !important;
-    padding: 0 !important;
+    padding: 3mm !important;
     margin: 0 !important;
   }
   .ekg-page .ekg-img {
+    display: block;
     width: 100%;
-    height: 194mm;
+    height: auto;
+    max-height: 125mm;
     object-fit: contain;
+  }
+  /* ตารางผลตรวจ: ไม่ตัดกลางแถว, หัวตารางซ้ำทุกหน้า */
+  .print-sheet tr {
+    break-inside: avoid;
+  }
+  .print-sheet thead {
+    display: table-header-group;
   }
 }
 
@@ -64,3 +205,15 @@ body {
   size: A4 landscape;
   margin: 8mm;
 }
+
+/* ปุ่มกลับ — เด่น หาเจอทุกหน้า */
+.back-btn {
+  display: inline-flex; align-items: center; gap: .5rem;
+  padding: .6rem 1.1rem; border-radius: 9999px;
+  background: linear-gradient(135deg,#2a7fe8,#1259bd); color: #fff !important;
+  font-weight: 700; font-size: .875rem; line-height: 1.2;
+  box-shadow: 0 6px 16px rgba(18,89,189,.28);
+  transition: transform .15s, box-shadow .15s;
+}
+.back-btn:hover { transform: translateX(-2px); box-shadow: 0 8px 20px rgba(18,89,189,.38); }
+@media print { .back-btn { display: none !important; } }

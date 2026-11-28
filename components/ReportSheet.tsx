@@ -14,6 +14,9 @@ export default function ReportSheet({ t, draft }: { t: Transaction; draft?: bool
   const pkg = packageOf(t.packageId);
   const pending = t.pending ?? [];
   const abn = t.results.filter((r) => r.flag !== "normal");
+  // หมายเหตุแพทย์รายรายการ — แสดงคอลัมน์เมื่อมีอย่างน้อยหนึ่งรายการ
+  const itemNotes = t.review?.itemNotes ?? {};
+  const hasNotes = Object.values(itemNotes).some((v) => v?.trim());
   const pe = t.review?.pe;
   // มีฟอร์มตรวจร่างกาย → แสดงเป็นหัวข้อของตัวเอง ไม่ซ้ำในตารางผลแลป
   const tableResults = pe ? t.results.filter((r) => r.item !== PE_ITEM) : t.results;
@@ -70,13 +73,14 @@ export default function ReportSheet({ t, draft }: { t: Transaction; draft?: bool
               <th className="w-32 border border-gray-300 px-2 py-1.5">ผลที่ได้</th>
               <th className="w-20 border border-gray-300 px-2 py-1.5">หน่วย</th>
               <th className="w-36 border border-gray-300 px-2 py-1.5">ค่าอ้างอิง</th>
+              {hasNotes && <th className="w-44 border border-gray-300 px-2 py-1.5">หมายเหตุ</th>}
             </tr>
           </thead>
           <tbody>
             {groups.map((g) => (
               <Fragment key={g}>
                 <tr className="bg-teal-50/60">
-                  <td colSpan={4} className="border border-gray-300 px-2 py-1 text-xs font-bold text-teal-800">
+                  <td colSpan={hasNotes ? 5 : 4} className="border border-gray-300 px-2 py-1 text-xs font-bold text-teal-800">
                     {g}
                   </td>
                 </tr>
@@ -114,6 +118,11 @@ export default function ReportSheet({ t, draft }: { t: Transaction; draft?: bool
                       <td className="border border-gray-300 px-2 py-1 text-xs text-gray-600">
                         {r.ref}
                       </td>
+                      {hasNotes && (
+                        <td className="whitespace-pre-wrap border border-gray-300 px-2 py-1 text-xs text-gray-700">
+                          {itemNotes[r.item] ?? ""}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 {pending
@@ -121,7 +130,7 @@ export default function ReportSheet({ t, draft }: { t: Transaction; draft?: bool
                   .map((p) => (
                     <tr key={`pending-${p.item}`}>
                       <td className="border border-gray-300 px-2 py-1">{p.item}</td>
-                      <td colSpan={3} className="border border-gray-300 px-2 py-1 text-xs italic text-amber-700">
+                      <td colSpan={hasNotes ? 4 : 3} className="border border-gray-300 px-2 py-1 text-xs italic text-amber-700">
                         รอผล — จะแจ้งในฉบับเพิ่มเติม
                       </td>
                     </tr>
@@ -169,12 +178,15 @@ export default function ReportSheet({ t, draft }: { t: Transaction; draft?: bool
       {/* EKG — ไฟล์ภาพจริงที่เจ้าหน้าที่แนบจากเครื่องตรวจ */}
       {pkg.hasEkg && (
         <section className={t.ekgImage ? "mt-5 ekg-page" : "mt-5"}>
-          <h2 className="mb-2 text-sm font-bold text-gray-800">
+          <h2 className="ekg-title mb-2 text-sm font-bold text-gray-800">
             คลื่นไฟฟ้าหัวใจ (EKG){" "}
-            <span className="ml-1 text-xs font-normal text-gray-400">
+            <span className="ekg-sub ml-1 text-xs font-normal text-gray-400">
               — แนบไฟล์ภาพจากเครื่องตรวจ
             </span>
           </h2>
+          <div className="ekg-id hidden">
+            {c.name} · HN {t.hn} · TXN #{String(t.txn).padStart(3, "0")} · วันที่ตรวจ {t.date}
+          </div>
           {t.review?.ekg && (
             <div className="mb-2 rounded border border-gray-300 px-3 py-2 text-xs">
               <span className="font-semibold">ผลอ่านโดยแพทย์: </span>

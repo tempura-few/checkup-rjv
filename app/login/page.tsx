@@ -46,11 +46,11 @@ function LoginInner() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-violet-800 to-violet-950 px-4">
+    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-teal-600 via-teal-700 to-teal-900 px-4">
       <div className="w-full max-w-sm">
         <div className="mb-6 text-center text-white">
           <div className="text-2xl font-bold">ราชเวช</div>
-          <div className="mt-1 text-sm text-violet-200">
+          <div className="mt-1 text-sm text-teal-100">
             เข้าสู่ระบบเจ้าหน้าที่/แพทย์ — ระบบรายงานผลตรวจสุขภาพ
           </div>
         </div>

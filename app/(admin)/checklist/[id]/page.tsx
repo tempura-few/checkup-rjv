@@ -1,5 +1,6 @@
 "use client";
 
+import { Ico } from "@/components/Icons";
 import { Suspense, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
@@ -67,15 +68,15 @@ function ChecklistInner() {
         <div className="flex gap-2">
           <Link
             href="/process"
-            className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-600 hover:bg-gray-50"
+            className="inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-blue-700/30 transition hover:-translate-x-0.5 print:hidden" style={{ background: "linear-gradient(135deg,#2a7fe8,#1259bd)" }}
           >
-            ← Process
+            ← กลับไปคิวงาน
           </Link>
           <button
             onClick={() => window.print()}
             className="rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-600"
           >
-            🖨 พิมพ์ Checklist
+            <Ico name="print" />พิมพ์ Checklist
           </button>
         </div>
       </div>
@@ -89,7 +90,7 @@ function ChecklistInner() {
             href={`/review/${t.id}`}
             className="rounded-lg bg-violet-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-800"
           >
-            🩺 ส่งแพทย์รีวิวผล →
+            <Ico name="stethoscope" />ส่งแพทย์รีวิวผล →
           </Link>
         </div>
       )}
@@ -173,7 +174,7 @@ function ChecklistInner() {
                       onClick={() => fileRef.current?.click()}
                       className="no-print rounded border border-teal-600 px-2 py-1 text-teal-700 hover:bg-teal-50"
                     >
-                      📎 แนบไฟล์ภาพ
+                      <Ico name="clip" />แนบไฟล์ภาพ
                     </button>
                     {t.ekgImage && (
                       <>

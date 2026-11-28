@@ -1,5 +1,7 @@
 "use client";
 
+import { Ico } from "@/components/Icons";
+import PageHeader from "@/components/PageHeader";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { PACKAGES, generateResults, type Sex } from "@/lib/data";
@@ -87,11 +89,11 @@ export default function MappingPage() {
       .map((i) => i.key.trim())
       .filter((k, idx, arr) => k !== "" && arr.indexOf(k) !== idx);
     if (bad.length) {
-      setSavedMsg("⚠️ บันทึกไม่ได้: รายการที่เพิ่มเองต้องระบุทั้ง “ชื่อรายการ” และ “MIS column”");
+      setSavedMsg("บันทึกไม่ได้: รายการที่เพิ่มเองต้องระบุทั้ง “ชื่อรายการ” และ “MIS column”");
       return;
     }
     if (dupKeys.length) {
-      setSavedMsg(`⚠️ บันทึกไม่ได้: ชื่อรายการซ้ำ — ${[...new Set(dupKeys)].join(", ")}`);
+      setSavedMsg(`บันทึกไม่ได้: ชื่อรายการซ้ำ — ${[...new Set(dupKeys)].join(", ")}`);
       return;
     }
     setConfig(draft);
@@ -117,8 +119,8 @@ export default function MappingPage() {
     if (!newPkg) return;
     const code = newPkg.code.trim().toUpperCase();
     const name = newPkg.name.trim();
-    if (!code || !name) return setSavedMsg("⚠️ สร้างแพ็กเกจ: ต้องระบุทั้งรหัสและชื่อ");
-    if (draft.packageMeta.some((p) => p.code === code)) return setSavedMsg(`⚠️ รหัส ${code} มีอยู่แล้ว`);
+    if (!code || !name) return setSavedMsg("สร้างแพ็กเกจ: ต้องระบุทั้งรหัสและชื่อ");
+    if (draft.packageMeta.some((p) => p.code === code)) return setSavedMsg(`รหัส ${code} มีอยู่แล้ว`);
     setDraft((d) => ({
       ...d,
       packageMeta: [...d.packageMeta, { code, name, price: 0, hasEkg: false }],
@@ -181,45 +183,44 @@ export default function MappingPage() {
 
   return (
     <div className="mx-auto max-w-6xl">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">ตั้งค่าโครงสร้างดึงข้อมูลจาก MIS</h1>
-          <p className="text-sm text-gray-500">
-            กำหนดว่าแต่ละช่องในใบตรวจสุขภาพดึงจากตาราง/ช่องไหนของ MISW (ตาม data dictionary ที่ IT กรอก) + เกณฑ์ปกติ +
-            การจัด package — sync และรายงานจะใช้โครงสร้างนี้ (ต่อ รพ. ใหม่ก็ตั้งค่าหน้านี้ ไม่ต้องแก้โค้ด)
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <button
-            onClick={() => {
-              setDraft(defaultMapping());
-              setSavedMsg("");
-            }}
-            className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-600 hover:bg-gray-50"
-          >
-            คืนค่าตั้งต้น
-          </button>
-          <button
-            onClick={saveConfig}
-            disabled={!dirty}
-            className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:bg-gray-300"
-          >
-            💾 บันทึกโครงสร้าง
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        icon="plug"
+        tone="violet"
+        title="ตั้งค่าโครงสร้างดึงข้อมูลจาก MIS"
+        subtitle="กำหนดว่าแต่ละช่องในใบตรวจดึงจากตาราง/ช่องไหนของ MISW + เกณฑ์ปกติ + การจัด package — ต่อ รพ. ใหม่ก็ตั้งค่าหน้านี้ ไม่ต้องแก้โค้ด"
+        actions={
+          <>
+            <button
+              onClick={() => {
+                setDraft(defaultMapping());
+                setSavedMsg("");
+              }}
+              className="rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-semibold text-gray-600 hover:bg-[#eef4fd]"
+            >
+              คืนค่าตั้งต้น
+            </button>
+            <button
+              onClick={saveConfig}
+              disabled={!dirty}
+              className="rounded-xl bg-[#1259bd] px-5 py-2.5 text-sm font-bold text-white shadow-md shadow-blue-700/25 hover:bg-[#0e4a9a] disabled:bg-gray-300 disabled:shadow-none"
+            >
+              บันทึกโครงสร้าง
+            </button>
+          </>
+        }
+      />
       {dirty && (
-        <div className="mt-3 rounded-lg bg-amber-50 px-4 py-2 text-xs text-amber-700">
+        <div className="mt-3 rounded-xl bg-amber-50 px-4 py-2 text-xs text-amber-700">
           มีการแก้ที่ยังไม่บันทึก — กด “บันทึกโครงสร้าง” เพื่อให้ sync ใช้ค่าใหม่
         </div>
       )}
       {savedMsg && (
-        <div className="mt-3 rounded-lg bg-emerald-50 px-4 py-2 text-xs text-emerald-700">{savedMsg}</div>
+        <div className="mt-3 rounded-xl bg-emerald-50 px-4 py-2 text-xs text-emerald-700">{savedMsg}</div>
       )}
 
       {/* 1) การเชื่อมต่อ MIS */}
-      <section className="mt-6 rounded-xl border border-gray-200 bg-white p-5">
-        <h2 className="mb-3 text-sm font-semibold text-gray-700">① การเชื่อมต่อ MIS (intranet)</h2>
+      <section className="mt-6 rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm p-5">
+        <h2 className="mb-3 text-base font-extrabold text-[#0e4a9a]">① การเชื่อมต่อ MIS (intranet)</h2>
         <div className="grid gap-3 md:grid-cols-4">
           <label className="text-xs text-gray-600">
             วิธีดึง
@@ -231,7 +232,7 @@ export default function MappingPage() {
                   connection: { ...d.connection, type: e.target.value as typeof d.connection.type },
                 }))
               }
-              className="mt-1 w-full rounded-lg border border-gray-300 px-2 py-1.5 text-sm"
+              className="mt-1 w-full rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-2 py-1.5 text-sm"
             >
               <option value="mysql">MySQL read-only (query ตรง)</option>
               <option value="api">REST API (pull)</option>
@@ -245,7 +246,7 @@ export default function MappingPage() {
               onChange={(e) =>
                 setDraft((d) => ({ ...d, connection: { ...d.connection, host: e.target.value } }))
               }
-              className="mt-1 w-full rounded-lg border border-gray-300 px-2 py-1.5 font-mono text-sm"
+              className="mt-1 w-full rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-2 py-1.5 font-mono text-sm"
             />
           </label>
           <label className="text-xs text-gray-600">
@@ -255,7 +256,7 @@ export default function MappingPage() {
               onChange={(e) =>
                 setDraft((d) => ({ ...d, connection: { ...d.connection, database: e.target.value } }))
               }
-              className="mt-1 w-full rounded-lg border border-gray-300 px-2 py-1.5 font-mono text-sm"
+              className="mt-1 w-full rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-2 py-1.5 font-mono text-sm"
             />
           </label>
           <label className="text-xs text-gray-600">
@@ -265,7 +266,7 @@ export default function MappingPage() {
               onChange={(e) =>
                 setDraft((d) => ({ ...d, connection: { ...d.connection, note: e.target.value } }))
               }
-              className="mt-1 w-full rounded-lg border border-gray-300 px-2 py-1.5 text-sm"
+              className="mt-1 w-full rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-2 py-1.5 text-sm"
             />
           </label>
         </div>
@@ -285,8 +286,8 @@ export default function MappingPage() {
       </section>
 
       {/* 2) โครงสร้างดึง (query preview) */}
-      <section className="mt-6 rounded-xl border border-gray-200 bg-white p-5">
-        <h2 className="mb-2 text-sm font-semibold text-gray-700">
+      <section className="mt-6 rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm p-5">
+        <h2 className="mb-2 text-base font-extrabold text-[#0e4a9a]">
           ② โครงสร้างการดึงที่ระบบจะสร้างจาก mapping นี้
         </h2>
         <pre className="overflow-x-auto rounded-lg bg-gray-900 p-4 text-[11px] leading-5 text-emerald-300">
@@ -295,7 +296,7 @@ export default function MappingPage() {
       </section>
 
       {/* 3) ตาราง mapping รายการตรวจ */}
-      <section className="mt-6 overflow-hidden rounded-xl border border-gray-200 bg-white">
+      <section className="mt-6 overflow-hidden rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm">
         <div className="flex items-center justify-between border-b border-gray-100 px-5 py-3">
           <span className="text-sm font-semibold text-gray-700">
             ③ Mapping รายการตรวจ → ตำแหน่งใน MISW ({draft.items.filter((i) => i.enabled).length}/
@@ -303,7 +304,7 @@ export default function MappingPage() {
           </span>
           <button
             onClick={addItem}
-            className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
+            className="rounded-xl bg-[#1259bd] px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#0e4a9a]"
           >
             ＋ เพิ่มรายการ mapping
           </button>
@@ -320,7 +321,7 @@ export default function MappingPage() {
 
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
-            <thead className="bg-gray-50 text-left text-gray-500">
+            <thead className="bg-[#eef4fd] text-left text-gray-500">
               <tr>
                 <th className="px-3 py-2">ใช้</th>
                 <th className="px-2 py-2">กลุ่มในรายงาน</th>
@@ -545,8 +546,8 @@ export default function MappingPage() {
       </section>
 
       {/* 4) โครงสร้าง package */}
-      <section className="mt-6 rounded-xl border border-gray-200 bg-white p-5">
-        <h2 className="text-sm font-semibold text-gray-700">
+      <section className="mt-6 rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm p-5">
+        <h2 className="text-base font-extrabold text-[#0e4a9a]">
           ④ โครงสร้าง Package — รายการตรวจที่อยู่ในแต่ละแพ็กเกจ
         </h2>
         <p className="mb-3 mt-1 text-xs text-gray-500">
@@ -581,7 +582,7 @@ export default function MappingPage() {
                     aria-label={`ลบแพ็กเกจ ${p.id}`}
                     className="shrink-0 rounded px-1 text-xs text-gray-300 hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-gray-300"
                   >
-                    🗑
+                    <Ico name="trash" />
                   </button>
                 </div>
 
@@ -643,7 +644,7 @@ export default function MappingPage() {
                       const items = notIn.filter((i) => i.group === g);
                       return (
                         <optgroup key={g} label={g}>
-                          {items.length > 1 && <option value={`group:${g}`}>➕ ทั้งกลุ่ม {g} ({items.length})</option>}
+                          {items.length > 1 && <option value={`group:${g}`}>ทั้งกลุ่ม {g} ({items.length})</option>}
                           {items.map((i) => (
                             <option key={i.key} value={i.key}>
                               {i.key}
@@ -699,7 +700,7 @@ export default function MappingPage() {
               <div className="mt-1 flex gap-2">
                 <button
                   onClick={createPackage}
-                  className="rounded-lg bg-teal-700 px-3 py-1.5 font-medium text-white hover:bg-teal-800"
+                  className="rounded-xl bg-[#1259bd] px-3.5 py-2 font-semibold text-white shadow-sm hover:bg-[#0e4a9a]"
                 >
                   ＋ สร้าง
                 </button>
@@ -720,16 +721,16 @@ export default function MappingPage() {
       </section>
 
       {/* 5) Preview ผลลัพธ์หลัง mapping */}
-      <section className="mt-6 rounded-xl border border-gray-200 bg-white p-5">
+      <section className="mt-6 rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm p-5">
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-gray-700">
+          <h2 className="text-base font-extrabold text-[#0e4a9a]">
             ⑤ ตัวอย่างผลลัพธ์หลังผ่าน mapping (ข้อมูลสมมติ)
           </h2>
           <div className="flex items-center gap-2">
             <select
               value={previewPkg}
               onChange={(e) => setPreviewPkg(e.target.value)}
-              className="rounded-lg border border-gray-300 px-2 py-1 text-xs"
+              className="rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-2 py-1 text-xs"
             >
               {draft.packageMeta.map((p) => (
                 <option key={p.code} value={p.code}>
@@ -743,7 +744,7 @@ export default function MappingPage() {
               onChange={(e) => setPreviewSexPick(e.target.value as Sex)}
               aria-label="เพศของคนไข้ตัวอย่าง"
               title={pkgSex ? "แพ็กเกจนี้กำหนดเพศไว้แล้ว" : "เลือกเพศเพื่อดูเกณฑ์ปกติที่ใช้"}
-              className="rounded-lg border border-gray-300 px-2 py-1 text-xs disabled:bg-gray-50 disabled:text-gray-500"
+              className="rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-2 py-1 text-xs disabled:bg-gray-50 disabled:text-gray-500"
             >
               <option value="ชาย">ชาย</option>
               <option value="หญิง">หญิง</option>
@@ -751,7 +752,7 @@ export default function MappingPage() {
           </div>
         </div>
         <table className="w-full text-xs">
-          <thead className="bg-gray-50 text-left text-gray-500">
+          <thead className="bg-[#eef4fd] text-left text-gray-500">
             <tr>
               <th className="px-3 py-1.5">กลุ่ม</th>
               <th className="px-2 py-1.5">รายการ</th>

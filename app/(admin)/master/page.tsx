@@ -1,10 +1,12 @@
 "use client";
 
+import { Ico } from "@/components/Icons";
 import { Fragment, useState } from "react";
 import Link from "next/link";
 import { CUSTOMERS } from "@/lib/data";
 import { useCheckup } from "@/lib/store";
 import type { MappingConfig } from "@/lib/mapping";
+import PageHeader from "@/components/PageHeader";
 import SignPad from "@/components/SignPad";
 
 type Tab = "units" | "groups" | "doctors" | "companies" | "packages";
@@ -17,9 +19,9 @@ const TABS: { key: Tab; label: string }[] = [
   { key: "packages", label: "แพ็กเกจตรวจ" },
 ];
 
-const TH = "border border-gray-200 px-3 py-1.5 text-left text-xs font-semibold text-gray-500";
-const TD = "border border-gray-200 px-3 py-1.5";
-const IN = "w-full rounded border border-gray-200 px-2 py-1 text-sm focus:border-teal-500 focus:outline-none";
+const TH = "border border-[#e3ebf7] px-3 py-2 text-left text-xs font-bold text-[#0e4a9a]";
+const TD = "border border-[#e3ebf7] px-3 py-3";
+const IN = "w-full rounded border border-gray-200 px-2 py-1 text-sm focus:border-[#1f6fd6] focus:outline-none";
 
 export default function MasterPage() {
   const { config, setConfig, txns } = useCheckup();
@@ -36,61 +38,69 @@ export default function MasterPage() {
 
   return (
     <div className="mx-auto max-w-5xl">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">Master Data</h1>
-          <p className="text-sm text-gray-500">
-            ข้อมูลหลักที่ใช้ทั้งระบบ (หน่วยวัด, กลุ่มตรวจ, แพทย์, บริษัท, แพ็กเกจ) —
-            แก้ในตารางที่นี่ที่เดียว ทุกหน้าและ sync ใช้ตาม ·{" "}
-            <Link href="/mapping" className="text-teal-700 underline">
+      <PageHeader
+        icon="database"
+        tone="cyan"
+        title="Master Data"
+        subtitle={
+          <>
+            ข้อมูลหลักที่ใช้ทั้งระบบ แก้ที่นี่ที่เดียว ทุกหน้าใช้ตามทันที ·{" "}
+            <Link href="/mapping" className="font-semibold text-[#1259bd] underline">
               ไปหน้า mapping โครงสร้างดึงข้อมูล →
             </Link>
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <button
-            onClick={() => {
-              setDraft(config);
-              setMsg("");
-            }}
-            disabled={!dirty}
-            className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-600 hover:bg-gray-50 disabled:opacity-40"
-          >
-            ยกเลิกการแก้
-          </button>
-          <button
-            onClick={save}
-            disabled={!dirty}
-            className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:bg-gray-300"
-          >
-            💾 บันทึก master
-          </button>
-        </div>
-      </div>
+          </>
+        }
+        actions={
+          <>
+            <button
+              onClick={() => {
+                setDraft(config);
+                setMsg("");
+              }}
+              disabled={!dirty}
+              className="rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-semibold text-gray-600 hover:bg-[#eef4fd] disabled:opacity-40"
+            >
+              ยกเลิกการแก้
+            </button>
+            <button
+              onClick={save}
+              disabled={!dirty}
+              className="rounded-xl bg-[#1259bd] px-5 py-2.5 text-sm font-bold text-white shadow-md shadow-blue-700/25 hover:bg-[#0e4a9a] disabled:bg-gray-300 disabled:shadow-none"
+            >
+              บันทึก master
+            </button>
+          </>
+        }
+      />
       {dirty && (
-        <div className="mt-3 rounded-lg bg-amber-50 px-4 py-2 text-xs text-amber-700">
+        <div className="mt-3 rounded-xl bg-amber-50 px-4 py-2 text-xs text-amber-700">
           มีการแก้ที่ยังไม่บันทึก
         </div>
       )}
-      {msg && <div className="mt-3 rounded-lg bg-emerald-50 px-4 py-2 text-xs text-emerald-700">{msg}</div>}
+      {msg && <div className="mt-3 rounded-xl bg-emerald-50 px-4 py-2 text-xs text-emerald-700">{msg}</div>}
 
-      <div className="mt-5 flex gap-1 border-b border-gray-200">
-        {TABS.map((t) => (
-          <button
-            key={t.key}
-            onClick={() => setTab(t.key)}
-            className={`rounded-t-lg px-4 py-2 text-sm ${
-              tab === t.key
-                ? "border border-b-0 border-gray-200 bg-white font-semibold text-teal-800"
-                : "text-gray-500 hover:bg-gray-50"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
+      <div className="mt-5 flex gap-2 overflow-x-auto rounded-2xl bg-white p-2 shadow-sm ring-1 ring-[#e5e7eb]">
+        {TABS.map((t) => {
+          const n =
+            t.key === "units" ? draft.units.length : t.key === "groups" ? draft.groups.length : t.key === "doctors" ? draft.doctors.length : t.key === "companies" ? draft.companies.length : draft.packageMeta.length;
+          const active = tab === t.key;
+          return (
+            <button
+              key={t.key}
+              onClick={() => setTab(t.key)}
+              className={`flex shrink-0 items-center gap-2 rounded-xl px-4 py-2.5 text-sm whitespace-nowrap transition ${
+                active ? "font-bold text-white shadow-md shadow-blue-700/25" : "font-medium text-gray-600 hover:bg-[#eef4fd]"
+              }`}
+              style={active ? { background: "linear-gradient(135deg,#2a7fe8,#1259bd)" } : undefined}
+            >
+              {t.label}
+              <span className={`rounded-full px-2 py-0.5 text-xs tabular-nums ${active ? "bg-white/25 text-white" : "bg-[#eef4fd] text-[#1259bd]"}`}>{n}</span>
+            </button>
+          );
+        })}
       </div>
 
-      <div className="rounded-b-xl rounded-tr-xl border border-gray-200 bg-white p-5">
+      <div className="mt-4 rounded-[24px] border border-[#e5e7eb] bg-white p-5 shadow-sm">
         {tab === "units" && <UnitsTab draft={draft} setDraft={setDraft} />}
         {tab === "groups" && <GroupsTab draft={draft} setDraft={setDraft} />}
         {tab === "doctors" && (
@@ -146,12 +156,12 @@ function UnitsTab({ draft, setDraft }: { draft: MappingConfig; setDraft: SetDraf
         }}
         className="mb-3 flex gap-2"
       >
-        <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="code เช่น mmol/L" className="w-40 rounded-lg border border-gray-300 px-3 py-1.5 font-mono text-sm" />
-        <input value={th} onChange={(e) => setTh(e.target.value)} placeholder="ชื่อไทย" className="w-52 rounded-lg border border-gray-300 px-3 py-1.5 text-sm" />
-        <button className="rounded-lg bg-gray-700 px-3 py-1.5 text-sm text-white hover:bg-gray-800">＋ เพิ่มหน่วย</button>
+        <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="code เช่น mmol/L" className="w-40 rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-3 py-1.5 font-mono text-sm" />
+        <input value={th} onChange={(e) => setTh(e.target.value)} placeholder="ชื่อไทย" className="w-52 rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-3 py-1.5 text-sm" />
+        <button className="rounded-lg bg-[#1259bd] px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[#0e4a9a]">＋ เพิ่มหน่วย</button>
       </form>
       <table className="w-full border border-gray-200 text-sm">
-        <thead className="bg-gray-50">
+        <thead className="bg-[#eef4fd]">
           <tr>
             <th className={`${TH} w-40`}>Code</th>
             <th className={TH}>ชื่อไทย</th>
@@ -217,11 +227,11 @@ function GroupsTab({ draft, setDraft }: { draft: MappingConfig; setDraft: SetDra
         }}
         className="mb-3 flex gap-2"
       >
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="ชื่อกลุ่มใหม่ เช่น Hormone" className="w-52 rounded-lg border border-gray-300 px-3 py-1.5 text-sm" />
-        <button className="rounded-lg bg-gray-700 px-3 py-1.5 text-sm text-white hover:bg-gray-800">＋ เพิ่มกลุ่ม</button>
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="ชื่อกลุ่มใหม่ เช่น Hormone" className="w-52 rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-3 py-1.5 text-sm" />
+        <button className="rounded-lg bg-[#1259bd] px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[#0e4a9a]">＋ เพิ่มกลุ่ม</button>
       </form>
       <table className="w-full border border-gray-200 text-sm">
-        <thead className="bg-gray-50">
+        <thead className="bg-[#eef4fd]">
           <tr>
             <th className={`${TH} w-64`}>ชื่อกลุ่ม</th>
             <th className={`${TH} w-28`}>จำนวนรายการ</th>
@@ -335,15 +345,15 @@ function DoctorsTab({
         }}
         className="mb-3 flex gap-2"
       >
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="ชื่อแพทย์ เช่น พญ. ใหม่ สุขใจ" className="w-52 rounded-lg border border-gray-300 px-3 py-1.5 text-sm" />
-        <input value={license} onChange={(e) => setLicense(e.target.value)} placeholder="เลขที่ใบประกอบวิชาชีพ" className="w-40 rounded-lg border border-gray-300 px-3 py-1.5 font-mono text-sm" />
-        <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="username" className="w-28 rounded-lg border border-gray-300 px-3 py-1.5 font-mono text-sm" />
-        <input value={password} onChange={(e) => setPassword(e.target.value)} placeholder="password" className="w-28 rounded-lg border border-gray-300 px-3 py-1.5 font-mono text-sm" />
-        <button className="rounded-lg bg-gray-700 px-3 py-1.5 text-sm text-white hover:bg-gray-800">＋ เพิ่มแพทย์</button>
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="ชื่อแพทย์ เช่น พญ. ใหม่ สุขใจ" className="w-52 rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-3 py-1.5 text-sm" />
+        <input value={license} onChange={(e) => setLicense(e.target.value)} placeholder="เลขที่ใบประกอบวิชาชีพ" className="w-40 rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-3 py-1.5 font-mono text-sm" />
+        <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="username" className="w-28 rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-3 py-1.5 font-mono text-sm" />
+        <input value={password} onChange={(e) => setPassword(e.target.value)} placeholder="password" className="w-28 rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-3 py-1.5 font-mono text-sm" />
+        <button className="rounded-lg bg-[#1259bd] px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[#0e4a9a]">＋ เพิ่มแพทย์</button>
       </form>
       {err && <div className="mb-2 rounded-lg bg-red-50 px-3 py-1.5 text-xs text-red-600">{err}</div>}
       <table className="w-full border border-gray-200 text-sm">
-        <thead className="bg-gray-50">
+        <thead className="bg-[#eef4fd]">
           <tr>
             <th className={`${TH} w-56`}>ชื่อแพทย์</th>
             <th className={`${TH} w-40`}>เลขที่ใบประกอบวิชาชีพ</th>
@@ -390,7 +400,7 @@ function DoctorsTab({
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img src={doc.sign} alt={`ลายเซ็น ${doc.name}`} className="h-9 rounded border border-gray-100 bg-white object-contain px-1" />
                           <label className="cursor-pointer rounded border border-gray-300 px-1.5 py-0.5 text-[10px] text-gray-600 hover:bg-gray-50" title="อัปโหลดไฟล์ลายเซ็นใหม่">
-                            📤 เปลี่ยน
+                            <Ico name="upload" />เปลี่ยน
                             <input
                               type="file"
                               accept="image/*"
@@ -407,7 +417,7 @@ function DoctorsTab({
                             className="rounded border border-gray-300 px-1.5 py-0.5 text-[10px] text-gray-600 hover:bg-gray-50"
                             title="วาดลายเซ็นใหม่ด้วยมือ"
                           >
-                            ✏️ วาด
+                            <Ico name="pencil" />วาด
                           </button>
                           <button
                             onClick={() =>
@@ -425,7 +435,7 @@ function DoctorsTab({
                       ) : (
                         <>
                           <label className="cursor-pointer rounded-lg bg-violet-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-violet-700" title="อัปโหลดไฟล์ลายเซ็น (PNG โปร่งใสแนะนำ)">
-                            📤 อัปโหลดลายเซ็น
+                            <Ico name="upload" />อัปโหลดลายเซ็น
                             <input
                               type="file"
                               accept="image/*"
@@ -439,9 +449,9 @@ function DoctorsTab({
                           </label>
                           <button
                             onClick={() => setDrawIdx(drawIdx === idx ? null : idx)}
-                            className="rounded-lg border border-gray-300 px-2 py-1 text-[11px] text-gray-600 hover:bg-gray-50"
+                            className="rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-2 py-1 text-[11px] text-gray-600 hover:bg-gray-50"
                           >
-                            ✏️ วาดใหม่
+                            <Ico name="pencil" />วาดใหม่
                           </button>
                         </>
                       )}
@@ -548,12 +558,12 @@ function CompaniesTab({
         }}
         className="mb-3 flex gap-2"
       >
-        <input value={id} onChange={(e) => setId(e.target.value)} placeholder="รหัส เช่น C04" className="w-28 rounded-lg border border-gray-300 px-3 py-1.5 font-mono text-sm" />
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="ชื่อบริษัท" className="w-72 rounded-lg border border-gray-300 px-3 py-1.5 text-sm" />
-        <button className="rounded-lg bg-gray-700 px-3 py-1.5 text-sm text-white hover:bg-gray-800">＋ เพิ่มบริษัท</button>
+        <input value={id} onChange={(e) => setId(e.target.value)} placeholder="รหัส เช่น C04" className="w-28 rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-3 py-1.5 font-mono text-sm" />
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="ชื่อบริษัท" className="w-72 rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-3 py-1.5 text-sm" />
+        <button className="rounded-lg bg-[#1259bd] px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[#0e4a9a]">＋ เพิ่มบริษัท</button>
       </form>
       <table className="w-full border border-gray-200 text-sm">
-        <thead className="bg-gray-50">
+        <thead className="bg-[#eef4fd]">
           <tr>
             <th className={`${TH} w-28`}>รหัส</th>
             <th className={TH}>ชื่อบริษัท/องค์กร</th>
@@ -634,12 +644,12 @@ function PackagesTab({
         }}
         className="mb-3 flex gap-2"
       >
-        <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="รหัส เช่น CU-VIP" className="w-28 rounded-lg border border-gray-300 px-3 py-1.5 font-mono text-sm" />
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="ชื่อแพ็กเกจ" className="w-72 rounded-lg border border-gray-300 px-3 py-1.5 text-sm" />
-        <button className="rounded-lg bg-gray-700 px-3 py-1.5 text-sm text-white hover:bg-gray-800">＋ เพิ่มแพ็กเกจ</button>
+        <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="รหัส เช่น CU-VIP" className="w-28 rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-3 py-1.5 font-mono text-sm" />
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="ชื่อแพ็กเกจ" className="w-72 rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-3 py-1.5 text-sm" />
+        <button className="rounded-lg bg-[#1259bd] px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[#0e4a9a]">＋ เพิ่มแพ็กเกจ</button>
       </form>
       <table className="w-full border border-gray-200 text-sm">
-        <thead className="bg-gray-50">
+        <thead className="bg-[#eef4fd]">
           <tr>
             <th className={`${TH} w-24`}>รหัส</th>
             <th className={TH}>ชื่อแพ็กเกจ</th>

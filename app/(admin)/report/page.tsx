@@ -2,8 +2,10 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { Icon } from "@/components/Icons";
 import { useCheckup } from "@/lib/store";
 import { DOCTOR_SESSION_KEY, customerOf, packageOf, companyOf } from "@/lib/data";
+import PageHeader from "@/components/PageHeader";
 import StepBadge from "@/components/StepBadge";
 
 export default function ReportListPage() {
@@ -32,31 +34,39 @@ export default function ReportListPage() {
 
   return (
     <div className="mx-auto max-w-5xl">
-      <h1 className="text-2xl font-bold">รายงานรายบุคคล</h1>
-      <p className="mb-4 text-sm text-gray-500">
-        {sessionDoc
-          ? `🩺 ${sessionDoc} — แสดงเฉพาะผลตรวจที่คุณเคยอนุมัติ`
-          : "ค้นหาด้วย HN / ชื่อ / TXN / บริษัท — รวมรายงานย้อนหลังทุกครั้งที่ตรวจ"}
-      </p>
-
-      <input
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        placeholder="ค้นหา… เช่น HN0001, สมชาย, 003, สยามพาณิชย์"
-        className="mb-5 w-full max-w-md rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm focus:border-teal-500 focus:outline-none"
+      <PageHeader
+        icon="report"
+        tone="mint"
+        title="รายงานรายบุคคล"
+        subtitle={
+          sessionDoc
+            ? `${sessionDoc} — แสดงเฉพาะผลตรวจที่คุณเคยอนุมัติ`
+            : "ค้นหาด้วย HN / ชื่อ / TXN / บริษัท — รวมรายงานย้อนหลังทุกครั้งที่ตรวจ"
+        }
+        actions={<span className="rounded-full bg-[#d3e6ff] px-4 py-1.5 text-sm font-bold text-[#1259bd]">{rows.length} รายการ</span>}
       />
 
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white">
+      <div className="relative mb-5 max-w-xl">
+        <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[#1f6fd6]"><Icon name="search" size={18} /></span>
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="ค้นหา… เช่น HN0001, สมชาย, 003, สยามพาณิชย์"
+          className="w-full rounded-2xl border border-[#e5e7eb] bg-white py-3 pl-11 pr-4 text-sm shadow-sm focus:border-[#1f6fd6] focus:outline-none"
+        />
+      </div>
+
+      <div className="overflow-hidden rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm">
         <table className="w-full text-sm">
-          <thead className="bg-gray-50 text-left text-xs text-gray-500">
+          <thead className="bg-[#eef4fd] text-left text-xs font-bold text-[#0e4a9a]">
             <tr>
               <th className="px-4 py-2">วันที่</th>
-              <th className="px-3 py-2">TXN</th>
-              <th className="px-3 py-2">HN / ชื่อ</th>
-              <th className="px-3 py-2">Package</th>
-              <th className="px-3 py-2">ประเภท</th>
-              <th className="px-3 py-2">สถานะ</th>
-              <th className="px-3 py-2"></th>
+              <th className="px-3 py-3">TXN</th>
+              <th className="px-3 py-3">HN / ชื่อ</th>
+              <th className="px-3 py-3">Package</th>
+              <th className="px-3 py-3">ประเภท</th>
+              <th className="px-3 py-3">สถานะ</th>
+              <th className="px-3 py-3"></th>
             </tr>
           </thead>
           <tbody>
@@ -64,24 +74,24 @@ export default function ReportListPage() {
               const c = customerOf(t.hn);
               return (
                 <tr key={t.id} className="border-t border-gray-50 hover:bg-gray-50">
-                  <td className="px-4 py-2 font-mono text-xs">{t.date}</td>
-                  <td className="px-3 py-2 font-mono text-xs">
+                  <td className="px-4 py-3 font-mono text-xs">{t.date}</td>
+                  <td className="px-3 py-3 font-mono text-xs">
                     #{String(t.txn).padStart(3, "0")}
                   </td>
-                  <td className="px-3 py-2">
+                  <td className="px-3 py-3">
                     <span className="font-mono text-xs text-gray-500">{t.hn}</span> {c.name}
                   </td>
-                  <td className="px-3 py-2 text-xs">{packageOf(t.packageId).short}</td>
-                  <td className="px-3 py-2 text-xs">
+                  <td className="px-3 py-3 text-xs">{packageOf(t.packageId).short}</td>
+                  <td className="px-3 py-3 text-xs">
                     {t.companyId ? companyOf(t.companyId)?.name : "บุคคล"}
                   </td>
-                  <td className="px-3 py-2">
+                  <td className="px-3 py-3">
                     <StepBadge step={t.step} />
                   </td>
-                  <td className="px-3 py-2 text-right">
+                  <td className="px-3 py-3 text-right">
                     <Link
                       href={`/report/${t.id}`}
-                      className="text-xs font-medium text-teal-700 hover:underline"
+                      className="rounded-full bg-[#d3e6ff] px-3 py-1 text-xs font-bold text-[#1259bd] hover:bg-[#bcd8ff]"
                     >
                       เปิดรายงาน →
                     </Link>

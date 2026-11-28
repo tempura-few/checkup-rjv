@@ -3,11 +3,11 @@ import { STEPS } from "@/lib/data";
 
 const STYLES: Record<Step, string> = {
   registered: "bg-gray-100 text-gray-600",
-  pulled: "bg-sky-100 text-sky-700",
-  summarized: "bg-indigo-100 text-indigo-700",
-  checklist: "bg-amber-100 text-amber-700",
-  signed: "bg-violet-100 text-violet-700",
-  issued: "bg-emerald-100 text-emerald-700",
+  pulled: "bg-[#d6f1fb] text-[#0a7ea4]",
+  summarized: "bg-[#e4e1fd] text-[#4b3fc4]",
+  checklist: "bg-[#ffecc7] text-[#a86400]",
+  signed: "bg-[#dde9ff] text-[#1f57c4]",
+  issued: "bg-[#d3f5e0] text-[#1b7a4b]",
 };
 
 export function stepLabel(s: Step): string {
@@ -27,7 +27,7 @@ export function FlagTag({ flag }: { flag: "normal" | "borderline" | "abnormal" }
   return (
     <span
       className={`ml-2 inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-        flag === "abnormal" ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-700"
+        flag === "abnormal" ? "bg-[#fde4e4] text-[#c0392b]" : "bg-[#ffecc7] text-[#a86400]"
       }`}
     >
       {flag === "abnormal" ? "ผิดปกติ" : "ใกล้เกณฑ์"}

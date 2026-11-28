@@ -49,3 +49,6 @@ next-env.d.ts
 /.claude/worktrees/
 /.zcode/
 /.windsurf/
+
+# ไฟล์ช่วยทดสอบในเครื่อง ไม่ต้องขึ้น git
+public/dev-seed-doctor-queue.html
