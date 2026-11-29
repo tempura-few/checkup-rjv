@@ -16,8 +16,15 @@ declare module "next-auth" {
   interface Session {
     user: SessionUser;
   }
+  // ค่าที่ authorize() คืนมา → ส่งต่อเข้า jwt callback
+  interface User {
+    role: SessionUser["role"];
+    doctorId: string | null;
+    doctorName: string | null;
+  }
 }
-declare module "next-auth/jwt" {
+// JWT นิยามจริงอยู่ใน @auth/core/jwt (next-auth/jwt แค่ re-export จึง augment ตรงนั้นไม่ได้)
+declare module "@auth/core/jwt" {
   interface JWT {
     role: SessionUser["role"];
     doctorId: string | null;
@@ -69,6 +76,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     },
     session({ session, token }) {
       session.user = {
+        ...session.user,
         id: token.sub ?? "",
         name: token.name ?? "",
         role: token.role,

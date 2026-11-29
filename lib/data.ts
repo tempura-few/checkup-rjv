@@ -509,7 +509,7 @@ export function getAllPackages(): PackageDef[] {
 export function getAllCompanies(): Company[] {
   return registry.companies ?? COMPANIES;
 }
-export function getAllDoctors(): { name: string; license: string }[] {
+export function getAllDoctors(): { name: string; license: string; sign?: string }[] {
   return registry.doctors ?? DOCTORS;
 }
 

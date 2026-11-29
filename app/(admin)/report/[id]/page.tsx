@@ -23,6 +23,7 @@ function ReportInner() {
 
   if (!t) return <div className="text-gray-500">ไม่พบรายงาน (TXN นี้)</div>;
 
+  const txnId = t.id; // ใช้ใน printPdf — TS ไม่ส่งต่อการเช็ค !t เข้าไปใน function ซ้อน
   const signed = ["signed", "issued"].includes(t.step);
   const isIssued = t.step === "issued";
 
@@ -35,7 +36,7 @@ function ReportInner() {
     );
     if (!ok) return;
     // ผ่าน print dialog → "บันทึกเป็น PDF" = ไฟล์ที่แก้ไขไม่ได้ (non-editable)
-    issue(t.id);
+    issue(txnId);
     setTimeout(() => window.print(), 100);
   }
 
