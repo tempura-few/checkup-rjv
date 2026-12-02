@@ -7,15 +7,17 @@ import { logoutAction } from "@/lib/actions/auth-actions";
 import { DOCTOR_SESSION_KEY, MIS_VERSION } from "@/lib/data";
 import type { SessionUser } from "@/lib/auth";
 import { Icon, type IconName } from "@/components/Icons";
+import { useClaims } from "@/lib/claims";
 
 // staffOnly = ซ่อนสำหรับแพทย์ · doctorOnly = แสดงเฉพาะแพทย์
 const LINKS: { href: string; label: string; icon: IconName; staffOnly?: boolean; doctorOnly?: boolean }[] = [
-  { href: "/mywork", label: "งานของฉัน", icon: "stethoscope", doctorOnly: true },
+  { href: "/pick", label: "คิวเคสรอตรวจ", icon: "stethoscope", doctorOnly: true },
+  { href: "/mywork", label: "เคสที่รับผิดชอบ", icon: "check", doctorOnly: true },
   { href: "/", label: "Dashboard", icon: "dashboard", staffOnly: true },
   { href: "/insights", label: "สถิติ & ข้อมูลเชิงลึก", icon: "chart", staffOnly: true },
   { href: "/master", label: "Master Data", icon: "database", staffOnly: true },
   { href: "/mapping", label: "ตั้งค่า Mapping MIS", icon: "plug", staffOnly: true },
-  { href: "/process", label: "Process / คิวงาน", icon: "process" },
+  { href: "/process", label: "Process / คิวงาน", icon: "process", staffOnly: true },
   { href: "/report", label: "รายงานรายบุคคล", icon: "report" },
   { href: "/company", label: "รายงานบริษัท (Excel)", icon: "building", staffOnly: true },
 ];
@@ -30,6 +32,8 @@ export default function Nav({ user }: { user: SessionUser }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const isDoctor = user.role === "DOCTOR";
+  const { claims, now } = useClaims();
+  const pending = isDoctor ? Object.entries(claims).filter(([, c]) => c.doctor === user.name && now - c.beat < 15 * 60 * 1000) : [];
   const links = LINKS.filter((l) => (isDoctor ? !l.staffOnly : !l.doctorOnly));
 
   const content = (
@@ -67,6 +71,11 @@ export default function Nav({ user }: { user: SessionUser }) {
                 <Icon name={l.icon} size={19} />
               </span>
               <span className="leading-tight">{l.label}</span>
+              {l.href === "/mywork" && pending.length > 0 && (
+                <span className="ml-auto flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[11px] font-extrabold text-[#1259bd] shadow" title="มีเคสที่ยังตรวจและอนุมัติไม่เสร็จ">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#f0616d]" />ค้าง {pending.length}
+                </span>
+              )}
             </Link>
           );
         })}
