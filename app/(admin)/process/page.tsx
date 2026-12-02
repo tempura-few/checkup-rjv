@@ -1,5 +1,6 @@
 "use client";
 
+import { useClaims } from "@/lib/claims";
 import { Ico } from "@/components/Icons";
 import PageHeader from "@/components/PageHeader";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
@@ -159,6 +160,7 @@ function ProcessInner() {
   const params = useSearchParams();
 
   const [sessionDoc] = useState<string | null>(() => sessionStorage.getItem(DOCTOR_SESSION_KEY));
+  const { holder } = useClaims();
   const defaultTab: TabKey = sessionDoc ? "doctor" : "checklist";
   const tab = (TABS.find((x) => x.key === params.get("tab"))?.key ?? defaultTab) as TabKey;
 
@@ -179,9 +181,9 @@ function ProcessInner() {
   const scoped = useMemo(
     () =>
       sessionDoc
-        ? allTxns.filter((t) => t.step === "checklist" || t.doctor === sessionDoc)
+        ? allTxns.filter((t) => (t.step === "checklist" && holder(t.id)?.doctor === sessionDoc) || t.doctor === sessionDoc)
         : allTxns,
-    [allTxns, sessionDoc]
+    [allTxns, sessionDoc, holder]
   );
 
   // ตัวกรอง (ยกเว้นแท็บ) — ใช้ทั้งนับเลขบนแท็บและกรองตาราง
@@ -335,7 +337,7 @@ function ProcessInner() {
           <>
             {sessionDoc && (
               <span className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-medium text-[#0e4a9a]">
-                {sessionDoc} — เห็นเฉพาะคิวที่รอคุณ + ผลที่คุณอนุมัติ
+                {sessionDoc} — เห็นเฉพาะเคสที่คุณเลือก + ผลที่คุณอนุมัติ (เลือกเคสใหม่ที่ "เลือกเคสตรวจ")
               </span>
             )}
             <button
