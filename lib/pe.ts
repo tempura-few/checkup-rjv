@@ -30,7 +30,7 @@ export function emptyPe(): PhysicalExam {
 }
 
 export function allNormalPe(pe: PhysicalExam): PhysicalExam {
-  return { ...pe, systems: Object.fromEntries(PE_SYSTEMS.map((s) => [s, { normal: true, note: "" }])) };
+  return { ...pe, systems: Object.fromEntries(PE_SYSTEMS.map((s) => [s, { normal: true, note: pe.systems[s]?.normal ? pe.systems[s].note : "" }])) };
 }
 
 export function peAbnormal(pe: PhysicalExam): { system: string; note: string }[] {

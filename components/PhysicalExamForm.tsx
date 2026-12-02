@@ -39,59 +39,53 @@ export default function PhysicalExamForm({
         )}
       </div>
 
-      <table className="w-full text-sm">
-        <tbody>
-          {PE_SYSTEMS.map((s) => {
-            const f = value.systems[s];
-            const abnormal = f && !f.normal;
-            return (
-              <tr key={s} className={`border-t border-gray-100 ${abnormal ? "bg-red-50/50" : ""}`}>
-                <td className="w-56 px-2 py-1.5 align-top">{s}</td>
-                <td className="w-48 px-2 py-1.5 align-top">
-                  <div className="flex gap-1">
-                    {([true, false] as const).map((normal) => {
-                      const on = f?.normal === normal;
-                      return (
-                        <button
-                          key={String(normal)}
-                          type="button"
-                          disabled={disabled}
-                          aria-pressed={on}
-                          aria-label={`${s} ${normal ? "ปกติ" : "ผิดปกติ"}`}
-                          onClick={() => set(s, { normal })}
-                          className={`rounded border px-2.5 py-1 text-xs font-medium disabled:opacity-70 ${
-                            on
-                              ? normal
-                                ? "border-emerald-600 bg-emerald-600 text-white"
-                                : "border-red-600 bg-red-600 text-white"
-                              : "border-gray-300 text-gray-500 hover:bg-gray-50"
-                          }`}
-                        >
-                          {normal ? "ปกติ" : "ผิดปกติ"}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </td>
-                <td className="px-2 py-1.5">
-                  {abnormal && (
-                    <input
-                      value={f.note}
-                      disabled={disabled}
-                      onChange={(e) => set(s, { note: e.target.value })}
-                      placeholder="ระบุสิ่งที่พบ (จำเป็น)"
-                      aria-label={`${s} สิ่งที่พบ`}
-                      className={`w-full rounded border px-2 py-1 text-sm disabled:bg-gray-50 ${
-                        f.note.trim() ? "border-gray-300" : "border-red-300"
-                      }`}
-                    />
-                  )}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+      <div className="overflow-hidden rounded-2xl border border-[#d6e3f5]">
+        <div className="hidden grid-cols-[minmax(0,1.6fr)_172px_minmax(0,2.4fr)] gap-3 border-b border-[#e5edf8] bg-[#f8fafe] px-4 py-1.5 text-[11px] font-bold text-gray-500 lg:grid">
+          <div>ระบบที่ตรวจ</div>
+          <div>สถานะ</div>
+          <div>หมายเหตุสั้นๆ ของแพทย์</div>
+        </div>
+        {PE_SYSTEMS.map((s) => {
+          const f = value.systems[s];
+          const abnormal = f && !f.normal;
+          return (
+            <div
+              key={s}
+              className={`grid items-center gap-x-3 gap-y-2 border-t border-gray-100 px-4 py-2.5 first:border-t-0 lg:grid-cols-[minmax(0,1.6fr)_172px_minmax(0,2.4fr)] ${abnormal ? "border-l-4 border-l-red-500 bg-red-50" : "border-l-4 border-l-transparent"}`}
+            >
+              <div className="font-bold text-gray-900">{s}</div>
+              <div className="inline-flex w-fit overflow-hidden rounded-xl border border-gray-300" role="group" aria-label={s}>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  aria-pressed={f?.normal === true}
+                  onClick={() => set(s, { normal: true })}
+                  className={`px-3 py-1.5 text-xs font-bold transition disabled:opacity-60 ${f?.normal === true ? "bg-[#14a874] text-white" : "bg-white text-gray-500 hover:bg-[#effaf4]"}`}
+                >
+                  ปกติ
+                </button>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  aria-pressed={f?.normal === false}
+                  onClick={() => set(s, { normal: false })}
+                  className={`border-l border-gray-300 px-3 py-1.5 text-xs font-bold transition disabled:opacity-60 ${f?.normal === false ? "bg-[#e5484d] text-white" : "bg-white text-gray-500 hover:bg-[#fff1f2]"}`}
+                >
+                  ไม่ปกติ
+                </button>
+              </div>
+              <input
+                value={f?.note ?? ""}
+                disabled={disabled}
+                onChange={(e) => set(s, { note: e.target.value })}
+                placeholder={abnormal ? "ระบุสิ่งที่พบ (จำเป็น) เช่น สายตาสั้น" : "หมายเหตุ (ถ้ามี)"}
+                aria-label={`${s} หมายเหตุ`}
+                className={`w-full rounded-lg border bg-white px-2.5 py-1.5 text-sm disabled:bg-gray-50 ${abnormal && !f.note.trim() ? "border-[#f0616d]" : "border-gray-300"}`}
+              />
+            </div>
+          );
+        })}
+      </div>
 
       <label className="mt-4 block text-xs font-semibold text-gray-700">
         การวินิจฉัย

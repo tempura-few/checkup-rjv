@@ -346,7 +346,10 @@ export function CheckupProvider({ children }: { children: ReactNode }) {
                 ...t,
                 review: { ...review, reviewedAt: new Date().toLocaleString("th-TH") },
                 // ผลตรวจร่างกายจากฟอร์มแพทย์ แทนแถว "ตรวจร่างกายโดยแพทย์" ในผลตรวจ
-                results: review.pe ? withPeResult(t.results, review.pe) : t.results,
+                results: (review.pe ? withPeResult(t.results, review.pe) : t.results).map((r) => {
+                  const o = review.itemOverrides?.[r.item];
+                  return o ? { ...r, flag: o.to } : r;
+                }),
                 doctor,
                 signDoctor: signUrl,
                 step: t.step === "checklist" ? "signed" : t.step,

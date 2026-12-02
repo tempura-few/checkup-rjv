@@ -159,7 +159,7 @@ export default function ReportSheet({ t, draft }: { t: Transaction; draft?: bool
                   <tr key={s} className={bad ? "bg-red-50/70" : ""}>
                     <td className="w-64 border border-gray-300 px-2 py-1">{s}</td>
                     <td className={`border border-gray-300 px-2 py-1 ${bad ? "font-semibold text-red-600" : ""}`}>
-                      {!f ? "—" : bad ? `ผิดปกติ — ${f.note}` : "ปกติ"}
+                      {!f ? "—" : bad ? `ผิดปกติ — ${f.note}` : f.note.trim() ? `ปกติ — ${f.note}` : "ปกติ"}
                     </td>
                   </tr>
                 );

@@ -1,8 +1,10 @@
 "use client";
 
+import { FULL_TEXT_ITEMS, groupThai, thaiLab } from "@/lib/labThai";
+import { claimCase, heartbeat, releaseCase, useClaims } from "@/lib/claims";
 import { Ico } from "@/components/Icons";
-import { Suspense, useEffect, useMemo, useState } from "react";
-import { useParams } from "next/navigation";
+import { Fragment, Suspense, useEffect, useMemo, useState } from "react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   DOCTOR_SESSION_KEY,
@@ -44,14 +46,29 @@ export default function ReviewPage() {
   );
 }
 
+const NOTE_TEMPLATES = [
+  "ผลคลาดเคลื่อนจากยาที่ผู้รับบริการใช้",
+  "ไม่สอดคล้องกับประวัติและการตรวจร่างกาย",
+  "ตรวจซ้ำแล้วอยู่ในเกณฑ์ปกติ",
+  "ค่าเหมาะสมกับผู้รับบริการรายนี้",
+];
+
+type Flag = "normal" | "borderline" | "abnormal";
+
 function ReviewInner() {
   const params = useParams<{ id: string }>();
+  const v2 = useSearchParams().get("v") === "2"; // หน้าแบบที่ 2: แสดงทุกกลุ่มเปิดตลอด + รับทราบรายกลุ่ม
+  const router = useRouter();
   const { txns, approveReview, refreshSnapshot, addAddendum, config } = useCheckup();
   const t = txns.find((x) => x.id === params.id);
 
   const [acks, setAcks] = useState<Record<string, boolean>>(t?.review?.acks ?? {});
   const [note, setNote] = useState(t?.review?.note ?? "");
   // หมายเหตุแพทย์รายรายการ (พิมพ์ลงรายงาน)
+  // แพทย์แก้สถานะรายรายการ (item → สถานะใหม่) — ไม่แก้ = ใช้ค่าจากระบบ
+  const [overrides, setOverrides] = useState<Record<string, Flag>>(() =>
+    Object.fromEntries(Object.entries(t?.review?.itemOverrides ?? {}).map(([k, v]) => [k, v.to]))
+  );
   const [itemNotes, setItemNotes] = useState<Record<string, string>>(t?.review?.itemNotes ?? {});
   // ผลอ่าน EKG — แพทย์บันทึกเอง
   const [ekgResult, setEkgResult] = useState<"ปกติ" | "ผิดปกติ" | "">(t?.review?.ekg?.result ?? "");
@@ -63,6 +80,50 @@ function ReviewInner() {
   useEffect(() => {
     setSessionDoc(sessionStorage.getItem(DOCTOR_SESSION_KEY));
   }, []);
+  // ล็อกเคส: เปิดหน้านี้ = จองเคสให้หมอคนนี้ (ถ้าหมอท่านอื่นถืออยู่แล้วจะอนุมัติไม่ได้)
+  const { holder: claimHolder, refresh: refreshClaims, loaded: claimsLoaded } = useClaims();
+  const [lostMsg, setLostMsg] = useState("");
+  const [activeOther, setActiveOther] = useState<string | null>(null); // หมอท่านนี้ยังมีเคสอื่นค้างอยู่
+  const [gAcks, setGAcks] = useState<Record<string, boolean>>({}); // v2: หมอรับทราบรายกลุ่ม
+  const [scrollPct, setScrollPct] = useState(0); // อ่านเลื่อนหน้ามาแล้วกี่ %
+  useEffect(() => {
+    const h = (e: Event) => {
+      const el = (e.target === document ? document.scrollingElement : e.target) as HTMLElement | null;
+      if (!el || el.scrollHeight - el.clientHeight < 200) return;
+      setScrollPct(Math.min(100, Math.round((el.scrollTop / (el.scrollHeight - el.clientHeight)) * 100)));
+    };
+    document.addEventListener("scroll", h, true);
+    return () => document.removeEventListener("scroll", h, true);
+  }, []);
+  const [openG, setOpenG] = useState<Record<string, boolean>>({}); // กลุ่มที่เปิด/ปิดเอง (ค่าเริ่มต้น: เปิดเฉพาะกลุ่มที่มีรายการต้องดู)
+  const [noteOpen, setNoteOpen] = useState<Record<string, boolean>>({});
+  const lockHolder = t ? claimHolder(t.id) : undefined;
+  const lockedByOther = !!sessionDoc && t?.step === "checklist" && ((!!lockHolder && lockHolder.doctor !== sessionDoc) || !!activeOther);
+  const tid = t?.id;
+  const tstep = t?.step;
+  useEffect(() => {
+    if (!sessionDoc || !tid || tstep !== "checklist") return;
+    claimCase(tid, sessionDoc).then((r) => {
+      if (!r.ok) {
+        if (r.active) setActiveOther(r.active);
+        refreshClaims();
+      }
+    });
+    const h = setInterval(async () => {
+      const ok = await heartbeat(tid, sessionDoc);
+      if (!ok) {
+        // หมดเวลา/ถูกปล่อยไปแล้ว → ลองจองใหม่ ถ้าหมอท่านอื่นได้ไปก่อนจะกลายเป็นดูอย่างเดียว
+        const r = await claimCase(tid, sessionDoc);
+        if (!r.ok) {
+          if (r.active) setActiveOther(r.active);
+          else setLostMsg(`${r.by} รับเคสนี้ไปแล้ว`);
+        }
+        refreshClaims();
+      }
+    }, 60000);
+    return () => clearInterval(h);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionDoc, tid, tstep]);
   // ลายเซ็นดึงจาก Master Data ของแพทย์ที่ login อัตโนมัติ
   const [signUrl, setSignUrl] = useState<string | null>(null);
   useEffect(() => {
@@ -134,11 +195,25 @@ function ReviewInner() {
 
   const doctor = sessionDoc ?? "";
 
+  const needsPeEarly = t ? (config.packages[t.packageId] ?? []).includes(PE_ITEM) : false;
+  const eff = (r: { item: string; flag: Flag }): Flag => overrides[r.item] ?? r.flag;
   const attention = useMemo(
-    () => (t ? t.results.filter((r) => r.flag !== "normal" && r.item !== PE_ITEM) : []),
-    [t]
+    () => (t ? t.results.filter((r) => (overrides[r.item] ?? r.flag) !== "normal" && r.item !== PE_ITEM) : []),
+    [t, overrides]
   );
   const acksDone = attention.every((r) => acks[r.item]);
+  const ackGroups = useMemo(
+    () => (t ? Array.from(new Set(t.results.filter((r) => !(needsPeEarly && r.item === PE_ITEM)).map((r) => r.group))) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [t]
+  );
+  const groupsDone = !v2 || ackGroups.every((g) => gAcks[g]);
+  // รายการที่แพทย์แก้สถานะ → ต้องมีหมายเหตุเหตุผล
+  const changed = t ? t.results.filter((r) => overrides[r.item] && overrides[r.item] !== r.flag) : [];
+  // ระบบแจ้ง "ใกล้เกณฑ์" → แพทย์ต้องตัดสินเป็นปกติ/ไม่ปกติเอง (ไม่ต้องใส่เหตุผล) · แก้จากปกติ/ผิดปกติต้องใส่เหตุผล
+  const undecided = t ? t.results.filter((r) => r.flag === "borderline" && !overrides[r.item] && !(needsPeEarly && r.item === PE_ITEM)) : [];
+  const borderDone = undecided.length === 0;
+  const overrideNotesDone = changed.filter((r) => r.flag !== "borderline").every((r) => (itemNotes[r.item] ?? "").trim() !== "");
 
   if (!t) return <div className="text-gray-500">ไม่พบรายการ (TXN นี้)</div>;
 
@@ -170,13 +245,6 @@ function ReviewInner() {
   // ---- งานที่แพทย์ต้องทำก่อนอนุมัติ (ใช้ทั้งการ์ดด้านบน และแถบอนุมัติที่ติดขอบล่างจอ) ----
   const ackedCount = attention.filter((r) => acks[r.item]).length;
   const tasks: { key: string; label: string; detail: string; done: boolean; target: string }[] = [
-    {
-      key: "acks",
-      label: "รับทราบรายการผิดปกติ",
-      detail: attention.length === 0 ? "ไม่มีรายการผิดปกติ" : `${ackedCount}/${attention.length} รายการ`,
-      done: acksDone,
-      target: "sec-acks",
-    },
     ...(needsPe
       ? [
           {
@@ -188,6 +256,35 @@ function ReviewInner() {
           },
         ]
       : []),
+    ...(v2
+      ? [
+          {
+            key: "groups",
+            label: "รับทราบผลตรวจทุกกลุ่ม",
+            detail: `${ackGroups.filter((g) => gAcks[g]).length}/${ackGroups.length} กลุ่ม`,
+            done: groupsDone,
+            target: "sec-acks",
+          },
+        ]
+      : []),
+    ...(t && t.results.some((r) => r.flag === "borderline")
+      ? [
+          {
+            key: "border",
+            label: "ตัดสินรายการใกล้เกณฑ์",
+            detail: borderDone ? "เลือกครบแล้ว" : `เหลือ ${undecided.length} รายการ`,
+            done: borderDone,
+            target: "sec-acks",
+          },
+        ]
+      : []),
+    {
+      key: "acks",
+      label: "รับทราบรายการผิดปกติ",
+      detail: attention.length === 0 ? "ไม่มีรายการผิดปกติ" : `${ackedCount}/${attention.length} รายการ`,
+      done: acksDone,
+      target: "sec-acks",
+    },
     ...(pkg.hasEkg
       ? [
           {
@@ -214,14 +311,20 @@ function ReviewInner() {
     },
   ];
   const nextTask = tasks.find((k) => !k.done);
-  const canClickApprove = !(!acksDone || !ekgDone || !peDone || !signUrl || !sessionDoc || misChanged || verifying);
+  const canClickApprove = !(!borderDone || !acksDone || !groupsDone || !overrideNotesDone || !ekgDone || !peDone || !signUrl || !sessionDoc || misChanged || verifying || lockedByOther);
   const blockReason = !sessionDoc
     ? "ต้อง login ด้วยบัญชีแพทย์"
+    : lockedByOther
+      ? activeOther
+        ? "ท่านยังมีคิวที่ค้างอยู่ — ทำให้เสร็จก่อน"
+        : `${lockHolder?.doctor ?? "แพทย์ท่านอื่น"} กำลังตรวจเคสนี้อยู่`
     : verifying
       ? "กำลังเทียบค่ากับ MIS…"
       : misChanged
         ? "ค่าใน MIS เปลี่ยน — ดูแถบสีแดงด้านบน"
-        : nextTask
+        : !overrideNotesDone
+          ? "ใส่หมายเหตุให้รายการที่แก้สถานะ"
+          : nextTask
           ? `ยังเหลือ: ${tasks.filter((k) => !k.done).map((k) => k.label).join(" · ")}`
           : "";
   const go = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -229,10 +332,17 @@ function ReviewInner() {
     document.querySelector("[data-ack-pending]")?.scrollIntoView({ behavior: "smooth", block: "center" });
 
   async function approve() {
-    if (!t || !signUrl || !acksDone || !ekgDone || !peDone || !sessionDoc || misChanged) return;
+    if (!t || !signUrl || !borderDone || !acksDone || !groupsDone || !overrideNotesDone || !ekgDone || !peDone || !sessionDoc || misChanged || lockedByOther) return;
     // เทียบกับ MIS อีกรอบตอนกดเซ็น — กันกรณี LIS แก้ค่าระหว่างที่แพทย์กำลังอ่าน
     const latest = await checkMis();
     if (latest?.state === "changed") return;
+    // ถามผู้ตัดสิน (server) อีกครั้งก่อนบันทึก — กันกรณีเคสถูกหมอท่านอื่นรับไปแล้วระหว่างที่เปิดหน้าทิ้งไว้
+    const hold = await claimCase(t.id, sessionDoc);
+    if (!hold.ok) {
+      setLostMsg(`${hold.by} รับเคสนี้ไปแล้ว — บันทึกไม่ได้เพื่อกันตรวจซ้ำ`);
+      refreshClaims();
+      return;
+    }
     approveReview(
       t.id,
       {
@@ -247,12 +357,16 @@ function ReviewInner() {
               ),
             }
           : {}),
+        ...(changed.length
+          ? { itemOverrides: Object.fromEntries(changed.map((r) => [r.item, { from: r.flag, to: overrides[r.item] }])) }
+          : {}),
         ...(pkg.hasEkg && ekgResult ? { ekg: { result: ekgResult, text: ekgText.trim() } } : {}),
         ...(needsPe ? { pe } : {}),
       },
       sessionDoc,
       signUrl
     );
+    releaseCase(t.id, sessionDoc);
     setDone(true);
   }
 
@@ -286,6 +400,9 @@ function ReviewInner() {
           <div className="mt-3 flex items-center gap-2">
             <h1 className="text-lg font-bold">แพทย์ตรวจทานผลและอนุมัติ</h1>
             <StepBadge step={t.step} />
+            <Link href={v2 ? `/review/${t.id}` : `/review/${t.id}?v=2`} className="no-print rounded-full border border-[#bcd8ff] bg-white px-3 py-1 text-[11px] font-bold text-[#1259bd] hover:bg-[#eef5ff]">
+              {v2 ? "หน้าแบบที่ 2 (ทดลอง) · กดเพื่อดูแบบเดิม" : "ดูหน้าแบบที่ 2 (ทดลอง)"}
+            </Link>
           </div>
           <div className="text-xs text-gray-500">
             TXN #{String(t.txn).padStart(3, "0")} · {t.date} · {t.hn} · {c.name} ·{" "}
@@ -301,7 +418,16 @@ function ReviewInner() {
               เปิดรายงาน
             </Link>
           )}
-          {nextCase ? (
+          {sessionDoc ? (
+            <Link
+              href="/pick"
+              className={`rounded-lg px-4 py-2 text-sm font-semibold ${
+                approved ? "bg-teal-700 text-white hover:bg-teal-800" : "border border-gray-300 text-gray-700 hover:bg-gray-50"
+              }`}
+            >
+              กลับไปคิวกลาง →
+            </Link>
+          ) : nextCase ? (
             <Link
               href={`/review/${nextCase.id}`}
               className={`rounded-lg px-4 py-2 text-sm font-semibold ${
@@ -316,6 +442,110 @@ function ReviewInner() {
         </div>
       </div>
 
+      {(lockedByOther || lostMsg) && (
+        <div className="no-print sticky top-2 z-30 mb-4 flex flex-wrap items-center gap-3 rounded-2xl border border-[#f3d99a] bg-[#fff4d9] px-4 py-3 text-sm text-[#8a5300] shadow-md">
+          <Ico name="lock" />
+          <span>
+            {activeOther ? (
+              <><b>ท่านยังมีคิวที่รอตรวจค้างอยู่</b> กรุณาทำรายการตรวจให้เสร็จสิ้นก่อนเลือกเคสถัดไป — เคสนี้ดูได้อย่างเดียว</>
+            ) : (
+              <><b>{lockHolder?.doctor ?? "แพทย์ท่านอื่น"}</b> กำลังตรวจเคสนี้อยู่ — คุณดูผลได้อย่างเดียว แก้ไขหรืออนุมัติไม่ได้ เพื่อกันตรวจซ้ำ</>
+            )}
+            {lostMsg && <span className="ml-1 text-xs">({lostMsg})</span>}
+          </span>
+          {activeOther ? (
+            <Link href={`/review/${activeOther}`} className="ml-auto rounded-xl bg-[#1259bd] px-4 py-2 text-xs font-bold text-white">ไปตรวจเคสที่ค้างอยู่ →</Link>
+          ) : (
+            <Link href="/pick" className="ml-auto rounded-xl bg-[#1259bd] px-4 py-2 text-xs font-bold text-white">ไปเลือกเคสอื่น →</Link>
+          )}
+        </div>
+      )}
+      {sessionDoc && !lockedByOther && !approved && lockHolder?.doctor === sessionDoc && (() => {
+        const doneN = tasks.filter((k) => k.done).length;
+        const pct = Math.round((doneN / tasks.length) * 100);
+        return (
+          <div className="no-print sticky top-2 z-30 mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-[#cfe0f7] bg-white/95 px-4 py-2.5 shadow-md backdrop-blur" title="เคสนี้ล็อกให้คุณคนเดียว หมอท่านอื่นแก้ไขไม่ได้">
+            <span className="flex items-center gap-1.5 text-sm font-extrabold text-[#0e4a9a]"><Ico name="lock" />กำลังตรวจเคสนี้</span>
+            {canApprove && (
+              <div className="flex min-w-[14rem] flex-1 items-center gap-3">
+                <span className="whitespace-nowrap text-xs font-bold text-gray-500">ความคืบหน้า {doneN}/{tasks.length}</span>
+                <span className="h-2 flex-1 overflow-hidden rounded-full bg-[#e6eefa]">
+                  <span className="block h-full rounded-full transition-all duration-500" style={{ width: `${Math.max(pct, 3)}%`, background: "linear-gradient(90deg,#4f95ea,#1259bd)" }} />
+                </span>
+                <span className="flex items-center gap-1">
+                  {tasks.map((k, i) => (
+                    <button
+                      key={k.key}
+                      type="button"
+                      onClick={() => go(k.target)}
+                      title={`${k.label} — ${k.detail}`}
+                      aria-label={`${k.label}: ${k.detail}`}
+                      className={`grid h-6 w-6 place-items-center rounded-full text-[11px] font-extrabold transition hover:scale-110 ${
+                        k.done ? "bg-[#1259bd] text-white" : k === nextTask ? "border-2 border-[#1259bd] bg-white text-[#1259bd]" : "border border-[#d6e3f5] bg-white text-gray-400"
+                      }`}
+                    >
+                      {k.done ? "✓" : i + 1}
+                    </button>
+                  ))}
+                </span>
+                {nextTask && <span className="hidden whitespace-nowrap text-xs font-semibold text-[#1259bd] md:inline">ต่อไป: {nextTask.label}</span>}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={async () => { await releaseCase(t.id, sessionDoc); router.push("/pick"); }}
+              title="ไม่ตรวจเคสนี้แล้ว ส่งกลับเข้าคิวกลางให้หมอท่านอื่นเลือกได้"
+              className="ml-auto inline-flex items-center gap-1.5 rounded-xl border border-[#f0616d] bg-white px-3 py-1.5 text-xs font-bold text-[#c0392b] hover:bg-[#fff1f2]"
+            >
+              <Ico name="refresh" />คืนเข้าคิวกลาง
+            </button>
+          </div>
+        );
+      })()}
+      {/* ข้อมูลผู้รับบริการ — การ์ดเดียว ให้แพทย์เทียบกับตัวบุคคลตรงหน้า */}
+      <section id="sec-patient" className="no-print scroll-mt-4 relative mb-4 overflow-hidden rounded-3xl p-6 text-white shadow-lg shadow-blue-700/20 print:hidden" style={{ background: "linear-gradient(135deg,#2a7fe8 0%,#1259bd 60%,#0d4296 100%)" }}>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <div className="text-xs font-bold tracking-wide text-white/80">ผู้รับบริการ</div>
+            <div className="mt-1 text-4xl font-extrabold leading-tight">{c.name}</div>
+            <div className="mt-1 text-sm font-semibold text-white/90">{c.hn} · {c.gender} · อายุ {c.age} ปี · โทร {c.phone}</div>
+          </div>
+        </div>
+        {(() => {
+          const val = (k: string) => t.results.find((r) => r.item === k)?.value;
+          const bp = val("ความดันตัวบน (SBP)") && val("ความดันตัวล่าง (DBP)") ? `${Math.round(Number(val("ความดันตัวบน (SBP)")))}/${Math.round(Number(val("ความดันตัวล่าง (DBP)")))}` : null;
+          const items: [string, string | null, string][] = [
+            ["น้ำหนัก", val("น้ำหนัก") ?? null, "kg"],
+            ["ส่วนสูง", val("ส่วนสูง") ?? null, "cm"],
+            ["ดัชนีมวลกาย (BMI)", val("BMI") ?? null, "kg/m²"],
+            ["ความดันโลหิต", bp, "mmHg"],
+            ["ชีพจร", val("ชีพจร") ?? null, "ครั้ง/นาที"],
+          ];
+          return (
+            <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+              {items.map(([l, v, u]) => (
+                <div key={l} className="rounded-2xl bg-white/15 px-3 py-2">
+                  <div className="text-[11px] font-semibold text-white/75">{l}</div>
+                  <div className="text-xl font-extrabold leading-tight">{v ?? "—"} <span className="text-[11px] font-semibold text-white/75">{v ? u : ""}</span></div>
+                </div>
+              ))}
+            </div>
+          );
+        })()}
+        <div className="mt-4 grid gap-x-6 gap-y-2 border-t border-white/25 pt-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            ["แพ็กเกจ", pkg.short],
+            ["ที่มา", t.companyId ? companyOf(t.companyId)?.name ?? "องค์กร" : "บุคคลทั่วไป (รายบุคคล)"],
+            ["วันที่ตรวจ", t.date],
+            ["รหัสรายการ", `TXN #${String(t.txn).padStart(3, "0")}${c.organizeId ? " · " + c.organizeId : ""}`],
+          ].map(([l, v]) => (
+            <div key={l}>
+              <div className="text-[11px] font-semibold text-white/70">{l}</div>
+              <div className="font-bold">{v}</div>
+            </div>
+          ))}
+        </div>
+      </section>
       {done && (
         <div className="no-print mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
           ✓ อนุมัติแล้ว — รายงานปลดล็อกพร้อมออก PDF ฉบับสมบูรณ์
@@ -390,42 +620,17 @@ function ReviewInner() {
           <b> ฉบับแรก</b> (รายงานระบุ “รอผล”) เมื่อผลมาครบ ระบบจะให้อนุมัติ <b>ฉบับเพิ่มเติม</b> แยกอีกครั้ง
         </div>
       )}
-      {canApprove && sessionDoc && !done && (
-        <div className="no-print mb-4">
-          <div className="mb-2 text-sm font-semibold text-gray-700">
-            สิ่งที่ต้องทำก่อนอนุมัติ <span className="font-normal text-gray-400">· กดที่การ์ดเพื่อข้ามไปส่วนนั้น</span>
-          </div>
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            {tasks.map((k, i) => (
-              <button
-                key={k.key}
-                type="button"
-                onClick={() => go(k.target)}
-                className={`flex items-center gap-3 rounded-xl border p-3 text-left transition ${
-                  k.done ? "border-emerald-200 bg-emerald-50" : "border-amber-300 bg-amber-50 hover:bg-amber-100"
-                }`}
-              >
-                <span
-                  className={`grid h-9 w-9 shrink-0 place-items-center rounded-full text-sm font-bold text-white ${
-                    k.done ? "bg-emerald-600" : "bg-amber-500"
-                  }`}
-                >
-                  {k.done ? "✓" : i + 1}
-                </span>
-                <span className="min-w-0">
-                  <span className="block text-sm font-semibold text-gray-800">{k.label}</span>
-                  <span className={`block text-xs ${k.done ? "text-emerald-700" : "text-amber-800"}`}>{k.detail}</span>
-                </span>
-              </button>
-            ))}
-          </div>
+
+      {needsPe && (
+        <div id="sec-pe" className="scroll-mt-4 mb-4">
+          <PhysicalExamForm value={pe} onChange={setPe} disabled={approved || !sessionDoc || lockedByOther} />
         </div>
       )}
 
       {/* ตารางผลตรวจ — แพทย์ดูค่าจริง */}
       <section id="sec-acks" className="scroll-mt-4 rounded-xl border border-gray-200 bg-white p-5">
         <h2 className="mb-3 text-sm font-semibold text-gray-700">ผลตรวจทั้งหมด (ดูค่าจริง)</h2>
-        {canApprove && attention.length > 0 && (
+        {canApprove && !v2 && attention.length > 0 && (
           <div className="no-print mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2">
             <span className="text-sm font-semibold text-violet-900">ต้องรับทราบ {attention.length} รายการ</span>
             <span className="h-2 w-40 overflow-hidden rounded-full bg-violet-100">
@@ -440,126 +645,285 @@ function ReviewInner() {
             {acksDone ? (
               <span className="ml-auto text-xs font-semibold text-emerald-700">✓ รับทราบครบแล้ว</span>
             ) : (
+              <>
+              <button
+                type="button"
+                disabled={!sessionDoc || lockedByOther}
+                onClick={() => setAcks((a) => ({ ...a, ...Object.fromEntries(attention.map((r) => [r.item, true])) }))}
+                className="ml-auto rounded-lg border-2 border-emerald-600 bg-white px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-40"
+              >
+                ✓ รับทราบทุกรายการที่เหลือ ({attention.length - ackedCount})
+              </button>
               <button
                 type="button"
                 onClick={goNextAck}
-                className="ml-auto rounded-lg bg-violet-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-800"
+                className="rounded-lg bg-violet-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-800"
               >
                 ไปรายการถัดไปที่ยังไม่รับทราบ ↓
               </button>
+              </>
             )}
           </div>
         )}
-        <table className="w-full text-sm">
-          <thead className="bg-gray-50 text-left text-xs text-gray-500">
-            <tr>
-              <th className="px-3 py-1.5">กลุ่ม</th>
-              <th className="px-2 py-1.5">รายการ</th>
-              <th className="px-2 py-1.5">ผล</th>
-              <th className="px-2 py-1.5">หน่วย</th>
-              <th className="px-2 py-1.5">ค่าอ้างอิง</th>
-              {showNotes && <th className="px-2 py-1.5">หมายเหตุ</th>}
-              {canApprove && <th className="px-2 py-1.5">แพทย์รับทราบ</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {t.results
-              .filter((r) => !(needsPe && r.item === PE_ITEM)) // บันทึกในฟอร์มตรวจร่างกายด้านล่าง
-              .map((r) => (
-              <tr
-                key={r.item}
-                {...(canApprove && r.flag !== "normal" && !acks[r.item] ? { "data-ack-pending": "" } : {})}
-                className={`border-t border-gray-50 ${
-                  canApprove && r.flag !== "normal" && acks[r.item]
-                    ? "bg-emerald-50/60"
-                    : r.flag === "abnormal"
-                      ? "bg-red-50"
-                      : r.flag === "borderline"
-                        ? "bg-amber-50"
-                        : ""
-                }`}
-              >
-                <td
-                  className={`border-l-4 px-3 py-1.5 text-xs text-gray-500 ${
-                    r.flag === "normal"
-                      ? "border-transparent"
-                      : canApprove && acks[r.item]
-                        ? "border-emerald-400"
-                        : r.flag === "abnormal"
-                          ? "border-red-500"
-                          : "border-amber-400"
-                  }`}
-                >
-                  {r.group}
-                </td>
-                <td className="px-2 py-1.5">
-                  {r.item}
-                  <FlagTag flag={r.flag} />
-                </td>
-                <td
-                  className={`px-2 py-1.5 font-mono ${
-                    r.flag === "abnormal" ? "font-bold text-red-600" : ""
-                  }`}
-                >
-                  {r.value}
-                </td>
-                <td className="px-2 py-1.5 text-xs text-gray-500">{r.unit}</td>
-                <td className="px-2 py-1.5 text-xs text-gray-600">{r.ref}</td>
-                {showNotes && (
-                  <td className="px-2 py-1.5 align-middle">
-                    {r.flag === "normal" ? (
-                      <span className="text-[10px] text-gray-300">—</span>
-                    ) : canApprove ? (
-                      <textarea
-                        value={itemNotes[r.item] ?? ""}
-                        onChange={(e) => setItemNotes((n) => ({ ...n, [r.item]: e.target.value }))}
-                        disabled={!sessionDoc}
-                        maxLength={200}
-                        rows={2}
-                        placeholder="พิมพ์หมายเหตุ (ลงรายงาน)"
-                        aria-label={`หมายเหตุ ${r.item}`}
-                        className="w-full min-w-[11rem] resize-y rounded-md border border-gray-300 bg-white px-2 py-1 text-xs leading-snug focus:border-violet-500 focus:outline-none disabled:bg-gray-50"
-                      />
+        {(() => {
+          const GRID = "lg:grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,0.9fr)_172px_minmax(0,1.5fr)_108px]";
+          const rows = t.results.filter((r) => !(needsPe && r.item === PE_ITEM)); // ตรวจร่างกายบันทึกในฟอร์มด้านล่าง
+          const order: string[] = [];
+          [...rows.map((r) => r.group), ...pendingItems.map((p) => p.group)].forEach((g) => { if (!order.includes(g)) order.push(g); });
+          const label = (fl: Flag) => (fl === "abnormal" ? "ผิดปกติ" : fl === "borderline" ? "ใกล้เกณฑ์" : "ปกติ");
+          const setFlag = (r: { item: string; flag: Flag }, v: Flag) =>
+            setOverrides((m) => {
+              const n = { ...m };
+              if (v === r.flag) delete n[r.item];
+              else n[r.item] = v;
+              return n;
+            });
+          return (
+            <div className="space-y-3">
+              {v2 ? (
+                canApprove && (
+                  <div className="no-print flex flex-wrap items-center gap-3 rounded-2xl border border-[#bcd8ff] bg-[#eef5ff] px-4 py-2.5">
+                    <span className="text-sm font-bold text-[#0e4a9a]">อ่านผลทีละกลุ่ม แล้วกด “รับทราบกลุ่มนี้” {ackGroups.filter((g) => gAcks[g]).length}/{ackGroups.length}</span>
+                    <span className="h-2 w-32 overflow-hidden rounded-full bg-white">
+                      <span className="block h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${ackGroups.length ? Math.round((ackGroups.filter((g) => gAcks[g]).length / ackGroups.length) * 100) : 0}%` }} />
+                    </span>
+                    <button
+                      type="button"
+                      disabled={!sessionDoc || lockedByOther}
+                      onClick={() => {
+                        setGAcks(Object.fromEntries(ackGroups.map((g) => [g, true])));
+                        setAcks((a) => ({ ...a, ...Object.fromEntries(attention.map((r) => [r.item, true])) }));
+                      }}
+                      className="ml-auto rounded-lg border-2 border-emerald-600 bg-white px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-40"
+                    >
+                      ✓ รับทราบทุกกลุ่ม
+                    </button>
+                  </div>
+                )
+              ) : null}
+              {order.map((g) => {
+                const gr = rows.filter((r) => r.group === g);
+                const gp = pendingItems.filter((p) => p.group === g);
+                const abn = gr.filter((r) => eff(r) !== "normal").length;
+                const isOpen = true; // แพทย์ต้องเห็นผลทุกรายการ — ไม่พับ
+                const gDone = !!gAcks[g];
+                const toggleG = () => {
+                  const on = !gDone;
+                  setGAcks((m) => ({ ...m, [g]: on }));
+                  setAcks((a) => ({ ...a, ...Object.fromEntries(gr.filter((r) => eff(r) !== "normal").map((r) => [r.item, on])) }));
+                };
+                return (
+                  <div key={g} className="overflow-hidden rounded-2xl border border-[#d6e3f5] bg-white">
+                    {true ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3" style={{ background: abn > 0 ? "linear-gradient(90deg,#fff1e0,#fffaf2)" : "linear-gradient(90deg,#eaf2fe,#f6f9ff)" }}>
+                      <div className="flex items-center gap-2 text-sm font-extrabold text-[#0e4a9a]">
+                        
+                        {groupThai(g).th}
+                        {groupThai(g).en && <span className="text-[11px] font-semibold text-[#6b8bb8]">{groupThai(g).en}</span>}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                        <span className="rounded-full bg-white px-2 py-0.5 text-[#4a6fa5]">{gr.length + gp.length} รายการ</span>
+                        {abn > 0 ? (
+                          <span className="rounded-full bg-[#fde4e4] px-2 py-0.5 text-[#c0392b]">ต้องดู {abn}</span>
+                        ) : (
+                          <span className="rounded-full bg-[#d3f5e0] px-2 py-0.5 text-[#1b7a4b]">ปกติทั้งกลุ่ม</span>
+                        )}
+                        
+                      </div>
+                        {v2 && canApprove && gr.length > 0 && (
+                          <button
+                            type="button"
+                            disabled={!sessionDoc || lockedByOther}
+                            onClick={toggleG}
+                            aria-pressed={gDone}
+                            className={`ml-1 rounded-xl border-2 px-4 py-1.5 text-sm font-bold transition disabled:opacity-40 ${gDone ? "border-emerald-600 bg-emerald-600 text-white" : "border-[#1259bd] bg-white text-[#1259bd] hover:bg-[#eef5ff]"}`}
+                          >
+                            {gDone ? "✓ รับทราบแล้ว" : "รับทราบกลุ่มนี้"}
+                          </button>
+                        )}
+                      </div>
                     ) : (
-                      <span className="whitespace-pre-wrap text-xs text-gray-700">{savedNotes[r.item] ?? ""}</span>
+                    <button
+                      type="button"
+                      onClick={() => setOpenG((m) => ({ ...m, [g]: !isOpen }))}
+                      aria-expanded={isOpen}
+                      className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left"
+                      style={{ background: abn > 0 ? "linear-gradient(90deg,#fff1e0,#fffaf2)" : "linear-gradient(90deg,#eaf2fe,#f6f9ff)" }}
+                    >
+                      <div className="flex items-center gap-2 text-sm font-extrabold text-[#0e4a9a]">
+                        <span className={`inline-block transition ${isOpen ? "rotate-90" : ""}`}>▸</span>
+                        {groupThai(g).th}
+                        {groupThai(g).en && <span className="text-[11px] font-semibold text-[#6b8bb8]">{groupThai(g).en}</span>}
+                      </div>
+                      <div className="flex items-center gap-2 text-[11px] font-bold">
+                        <span className="rounded-full bg-white px-2 py-0.5 text-[#4a6fa5]">{gr.length + gp.length} รายการ</span>
+                        {abn > 0 ? (
+                          <span className="rounded-full bg-[#fde4e4] px-2 py-0.5 text-[#c0392b]">ต้องดู {abn}</span>
+                        ) : (
+                          <span className="rounded-full bg-[#d3f5e0] px-2 py-0.5 text-[#1b7a4b]">ปกติทั้งกลุ่ม</span>
+                        )}
+                        <span className="text-[11px] font-semibold text-[#4a6fa5]">{isOpen ? "ซ่อน" : "ดูค่า"}</span>
+                      </div>
+                    </button>
                     )}
-                  </td>
-                )}
-                {canApprove && (
-                  <td className="px-2 py-1.5 text-center">
-                    {r.flag !== "normal" ? (
-                      <button
-                        type="button"
-                        disabled={!sessionDoc}
-                        aria-pressed={!!acks[r.item]}
-                        aria-label={`รับทราบ ${r.item}`}
-                        onClick={() => setAcks((a) => ({ ...a, [r.item]: !a[r.item] }))}
-                        className={`whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-40 ${
-                          acks[r.item]
-                            ? "border-emerald-600 bg-emerald-600 text-white"
-                            : "border-violet-500 bg-white text-violet-700 hover:bg-violet-50"
-                        }`}
-                      >
-                        {acks[r.item] ? "✓ รับทราบแล้ว" : "รับทราบ"}
-                      </button>
-                    ) : (
-                      <span className="text-[10px] text-gray-300">—</span>
-                    )}
-                  </td>
-                )}
-              </tr>
-            ))}
-            {pendingItems.map((p) => (
-              <tr key={`pending-${p.item}`} className="border-t border-gray-50">
-                <td className="px-3 py-1.5 text-xs text-gray-500">{p.group}</td>
-                <td className="px-2 py-1.5">{p.item}</td>
-                <td colSpan={(canApprove ? 4 : 3) + (showNotes ? 1 : 0)} className="px-2 py-1.5 text-xs italic text-amber-700">
-                  รอผล
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                    {isOpen && (<>
+                    <div className={`hidden gap-3 border-y border-[#e5edf8] bg-[#f8fafe] px-4 py-1.5 text-[11px] font-bold text-gray-500 lg:grid ${GRID}`}>
+                      <div>รายการตรวจ</div>
+                      <div>ผลตรวจ</div>
+                      <div>ค่าอ้างอิง</div>
+                      <div>สถานะ</div>
+                      <div>หมายเหตุ</div>
+                      <div className="text-center">รับทราบ</div>
+                    </div>
+                    {gr.map((r) => {
+                      const f = eff(r);
+                      const edited = !!overrides[r.item] && overrides[r.item] !== r.flag;
+                      const mustNote = edited && r.flag !== "borderline";
+                      const tl = thaiLab(r.item);
+                      const fullText = FULL_TEXT_ITEMS.has(r.item);
+                      const ro = !sessionDoc || lockedByOther;
+                      const bg =
+                        canApprove && f !== "normal" && acks[r.item]
+                          ? "bg-emerald-50/60"
+                          : f === "abnormal"
+                            ? "bg-red-50"
+                            : f === "borderline"
+                              ? "bg-amber-50"
+                              : "";
+                      return (
+                        <div key={r.item} className={`border-t border-gray-100 first:border-t-0 ${bg}`}>
+                          <div
+                            {...(canApprove && f !== "normal" && !acks[r.item] ? { "data-ack-pending": "" } : {})}
+                            className={`grid items-start gap-x-3 gap-y-2 border-l-4 px-4 py-2.5 ${GRID} ${
+                              f === "normal" ? "border-transparent" : canApprove && acks[r.item] ? "border-emerald-400" : f === "abnormal" ? "border-red-500" : "border-amber-400"
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="font-bold text-gray-900">{tl.th}</div>
+                              {tl.med && <div className="text-[11px] text-gray-500">{tl.med}</div>}
+                              {tl.desc && f !== "normal" && <div className="mt-0.5 text-[11px] text-gray-400">{tl.desc}</div>}
+                            </div>
+                            <div className={`font-mono text-base font-bold ${f === "abnormal" ? "text-red-600" : "text-gray-900"}`}>
+                              {fullText ? (
+                                <span className="font-sans text-xs font-medium text-gray-500">ดูผลอ่านเต็มด้านล่าง ↓</span>
+                              ) : (
+                                <>
+                                  {r.value}
+                                  {r.unit && <span className="ml-1 font-sans text-xs font-medium text-gray-500">{r.unit}</span>}
+                                </>
+                              )}
+                            </div>
+                            <div className="text-xs text-gray-600">
+                              <span className="lg:hidden text-gray-400">ค่าอ้างอิง: </span>
+                              {r.ref || "—"}
+                            </div>
+                            <div>
+                              {canApprove ? (
+                                <>
+                                  <div className="inline-flex overflow-hidden rounded-xl border border-gray-300" role="group" aria-label={`สถานะ ${tl.th}`}>
+                                    <button
+                                      type="button"
+                                      disabled={ro}
+                                      aria-pressed={f === "normal"}
+                                      onClick={() => setFlag(r, "normal")}
+                                      className={`px-3 py-1.5 text-xs font-bold transition disabled:opacity-40 ${f === "normal" ? "bg-[#14a874] text-white" : "bg-white text-gray-500 hover:bg-[#effaf4]"}`}
+                                    >
+                                      ปกติ
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={ro}
+                                      aria-pressed={f === "abnormal"}
+                                      onClick={() => setFlag(r, "abnormal")}
+                                      className={`border-l border-gray-300 px-3 py-1.5 text-xs font-bold transition disabled:opacity-40 ${f === "abnormal" ? "bg-[#e5484d] text-white" : "bg-white text-gray-500 hover:bg-[#fff1f2]"}`}
+                                    >
+                                      ไม่ปกติ
+                                    </button>
+                                  </div>
+                                  {f === "borderline" && <div className="mt-1 text-[11px] font-bold text-[#a86400]">⚠ ระบบแจ้งใกล้เกณฑ์ — แพทย์เลือกผลเอง</div>}
+                                  {mustNote && <div className="mt-1 text-[10px] font-bold text-[#4b3fc4]">แพทย์แก้ (ระบบแจ้ง: {label(r.flag)})</div>}
+                                </>
+                              ) : (
+                                <FlagTag flag={f} />
+                              )}
+                            </div>
+                            <div>
+                              {canApprove && !mustNote && !(itemNotes[r.item] ?? "").trim() && !noteOpen[r.item] ? (
+                                <button type="button" disabled={ro} onClick={() => setNoteOpen((m) => ({ ...m, [r.item]: true }))} className="rounded-lg px-2 py-1 text-xs font-semibold text-[#1259bd] hover:bg-[#eef5ff] disabled:opacity-40">
+                                  ＋ หมายเหตุ
+                                </button>
+                              ) : canApprove ? (
+                                <>
+                                  <textarea
+                                    value={itemNotes[r.item] ?? ""}
+                                    onChange={(e) => setItemNotes((n) => ({ ...n, [r.item]: e.target.value }))}
+                                    disabled={ro}
+                                    maxLength={200}
+                                    rows={1}
+                                    placeholder={mustNote ? "ระบุเหตุผลที่แก้สถานะ (จำเป็น)" : "หมายเหตุ (ลงรายงาน)"}
+                                    aria-label={`หมายเหตุ ${tl.th}`}
+                                    className={`w-full resize-y rounded-lg border bg-white px-2 py-1.5 text-xs leading-snug focus:border-[#1f6fd6] focus:outline-none disabled:bg-gray-50 ${
+                                      mustNote && !(itemNotes[r.item] ?? "").trim() ? "border-[#f0616d]" : "border-gray-300"
+                                    }`}
+                                  />
+                                  {edited && !ro && (
+                                    <div className="mt-1 flex flex-wrap gap-1">
+                                      {NOTE_TEMPLATES.map((tpl) => (
+                                        <button key={tpl} type="button" onClick={() => setItemNotes((n) => ({ ...n, [r.item]: tpl }))} className="rounded-full bg-[#eef5ff] px-2 py-0.5 text-[10px] font-medium text-[#1259bd] hover:bg-[#dbeafe]">
+                                          {tpl}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+                                </>
+                              ) : (
+                                <span className="whitespace-pre-wrap text-xs text-gray-700">{savedNotes[r.item] ?? ""}</span>
+                              )}
+                            </div>
+                            <div className="text-center">
+                              {canApprove && f !== "normal" ? (
+                                <button
+                                  type="button"
+                                  disabled={ro}
+                                  aria-pressed={!!acks[r.item]}
+                                  aria-label={`รับทราบ ${tl.th}`}
+                                  onClick={() => setAcks((a) => ({ ...a, [r.item]: !a[r.item] }))}
+                                  className={`whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-40 ${
+                                    acks[r.item] ? "border-emerald-600 bg-emerald-600 text-white" : "border-[#1f6fd6] bg-white text-[#1259bd] hover:bg-[#eef5ff]"
+                                  }`}
+                                >
+                                  {acks[r.item] ? "✓ รับทราบแล้ว" : "รับทราบ"}
+                                </button>
+                              ) : (
+                                <span className="text-[10px] text-gray-300">—</span>
+                              )}
+                            </div>
+                          </div>
+                          {fullText && (
+                            <div className="px-4 pb-3">
+                              <div className="rounded-2xl border border-[#d6e3f5] bg-white p-3">
+                                <div className="mb-1 text-[11px] font-bold text-[#1259bd]">ผลอ่านเต็ม — {tl.th}</div>
+                                <div className="whitespace-pre-wrap text-sm leading-relaxed text-gray-800">{r.value}</div>
+                                <div className="mt-1.5 text-[10px] text-gray-400">ฟอร์มรายงานเต็มตามที่โรงพยาบาลกำหนดจะเพิ่มภายหลัง</div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                    {gp.map((pi) => (
+                      <div key={`pending-${pi.item}`} className="flex items-center gap-3 border-t border-gray-100 px-4 py-2.5 text-sm">
+                        <span className="font-semibold text-gray-700">{thaiLab(pi.item).th}</span>
+                        <span className="text-xs italic text-amber-700">รอผล</span>
+                      </div>
+                    ))}
+                    </>)}
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })()}
       </section>
 
       {/* ฉบับเพิ่มเติมที่อนุมัติแล้ว */}
@@ -620,7 +984,7 @@ function ReviewInner() {
                           <input
                             type="checkbox"
                             checked={!!addAcks[r.item]}
-                            disabled={!sessionDoc}
+                            disabled={!sessionDoc || lockedByOther}
                             onChange={() => setAddAcks((a) => ({ ...a, [r.item]: !a[r.item] }))}
                             className="h-4 w-4 accent-violet-700 disabled:opacity-40"
                             aria-label={`รับทราบ ${r.item} (ฉบับเพิ่มเติม)`}
@@ -642,7 +1006,7 @@ function ReviewInner() {
               <textarea
                 value={addNote}
                 onChange={(e) => setAddNote(e.target.value)}
-                disabled={!sessionDoc}
+                disabled={!sessionDoc || lockedByOther}
                 rows={2}
                 placeholder="ความเห็นแพทย์สำหรับฉบับเพิ่มเติม (พิมพ์ลงรายงาน)"
                 className="mt-3 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm disabled:bg-gray-50"
@@ -670,11 +1034,6 @@ function ReviewInner() {
         </section>
       )}
 
-      {needsPe && (
-        <div id="sec-pe" className="scroll-mt-4">
-          <PhysicalExamForm value={pe} onChange={setPe} disabled={approved || !sessionDoc} />
-        </div>
-      )}
 
       {/* ภาพ EKG ที่เจ้าหน้าที่แนบ — แพทย์ดูแล้วบันทึกผลอ่านเอง */}
       {pkg.hasEkg && (
@@ -724,7 +1083,7 @@ function ReviewInner() {
             <textarea
               value={ekgText}
               onChange={(e) => setEkgText(e.target.value)}
-              disabled={approved || !sessionDoc}
+              disabled={approved || !sessionDoc || lockedByOther}
               rows={2}
               placeholder={
                 ekgResult === "ผิดปกติ"
@@ -754,7 +1113,7 @@ function ReviewInner() {
         <textarea
           value={note}
           onChange={(e) => setNote(e.target.value)}
-          disabled={approved || !sessionDoc}
+          disabled={approved || !sessionDoc || lockedByOther}
           rows={3}
           placeholder="เช่น แนะนำตรวจ HbA1c ซ้ำใน 3 เดือน, ปรึกษาอายุรแพทย์ต่อมไร้ท่อ"
           className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-violet-500 focus:outline-none disabled:bg-gray-50"
@@ -848,22 +1207,11 @@ function ReviewInner() {
               </>
             ) : (
               <>
-                <div className="flex flex-wrap items-center gap-2">
-                  {tasks.map((k, i) => (
-                    <button
-                      key={k.key}
-                      type="button"
-                      onClick={() => go(k.target)}
-                      className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
-                        k.done
-                          ? "border-emerald-300 bg-emerald-50 text-emerald-700"
-                          : "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
-                      } ${!k.done && k === nextTask ? "ring-2 ring-amber-300" : ""}`}
-                    >
-                      <span>{k.done ? "✓" : i + 1}</span>
-                      {k.label}
-                    </button>
-                  ))}
+                <div className="flex min-w-[10rem] flex-1 items-center gap-3">
+                  <span className="whitespace-nowrap text-xs font-bold text-[#0e4a9a]">อ่านผลมาแล้ว {scrollPct}%</span>
+                  <span className="h-2.5 flex-1 overflow-hidden rounded-full bg-[#e6eefa]">
+                    <span className="block h-full rounded-full bg-[#19b5d6] transition-all" style={{ width: `${Math.max(scrollPct, 2)}%` }} />
+                  </span>
                 </div>
                 <div className="ml-auto flex items-center gap-3">
                   <span className={`text-xs ${canClickApprove ? "font-semibold text-emerald-700" : "text-gray-500"}`}>

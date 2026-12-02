@@ -110,6 +110,8 @@ export type Transaction = {
     acks: Record<string, boolean>; // รับทราบรายการผิดปกติรายข้อ (key = ชื่อรายการ)
     note: string; // ความเห็นแพทย์ — พิมพ์ลงรายงาน
     itemNotes?: Record<string, string>; // หมายเหตุแพทย์รายรายการ (key = ชื่อรายการ) — พิมพ์ลงรายงาน
+    // แพทย์แก้สถานะรายรายการ (เช่น ผลปัสสาวะคลาดเคลื่อนจากยา) — เก็บค่าเดิมไว้ตรวจย้อนหลัง
+    itemOverrides?: Record<string, { from: LabResult["flag"]; to: LabResult["flag"] }>;
     // ผลอ่าน EKG โดยแพทย์ (ภาพจาก PACS ดึงมาไม่ได้ — เจ้าหน้าที่แนบภาพ แพทย์อ่านผลเอง)
     ekg?: { result: "ปกติ" | "ผิดปกติ"; text: string };
     pe?: PhysicalExam; // การตรวจร่างกายโดยแพทย์ (lib/pe.ts)
