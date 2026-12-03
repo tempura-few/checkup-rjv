@@ -1,9 +1,10 @@
-import { labResults, labStatus, queueOrder, sexOf, vitalsFromReg, type LabRow, type LabxRow } from "./misw";
+import { labResults, labStatus, preoLabItems, queueOrder, sexOf, vitalsFromReg, type LabRow, type LabxRow, type PreordLabRow } from "./misw";
+import type { LabxOption } from "../report-template";
 import type { MisQueueRow, MisSource } from "./types";
 
 // ============================================================
 // MIS จริง — อ่านตารางของ MISW ตรง ๆ (MySQL 5.0, MyISAM, tis620) แบบอ่านอย่างเดียว
-// ควรต่อ read replica · user ต้องมีแค่ GRANT SELECT บน reg, mis, lab, labx, preord_ad, preo
+// ควรต่อ read replica · user ต้องมีแค่ GRANT SELECT บน reg, mis, lab, labx, preord_ad, preord, preo
 // ความหมายของแต่ละช่อง: docs/misw-data-dictionary.md (IT ยืนยันแล้ว)
 //
 // คีย์:
@@ -99,6 +100,25 @@ type QueueSql = {
   preo_txns: string | null;
 } & Record<string, unknown>;
 
+async function labxOptions(codes?: string[]): Promise<LabxOption[]> {
+  // แถวหัวกลุ่มมี title = 'LABX' · แถวรายการย่อย title = รหัสแลป (L03), item = ชื่อ, ser = คีย์
+  const rows = await q<{ title: string; name: string | null; ser: number; item: string; unit: string | null }>(
+    `SELECT title, name, ser, item, unit FROM labx
+      WHERE cancel = 0 AND title <> 'LABX' AND item <> ''${codes ? ' AND title IN (?)' : ''}
+      ORDER BY title, ser`,
+    codes ? [codes] : []
+  );
+  return rows
+    .map((r) => ({
+      code: String(r.title).trim(),
+      group: String(r.name ?? "").trim(),
+      ser: Number(r.ser),
+      item: String(r.item).trim(),
+      unit: String(r.unit ?? "").replace(/\s*\*?\s*$/, "").trim(),
+    }))
+    .filter((r) => r.item && !/^(@|<<|#)/.test(r.item));
+}
+
 export const mysqlSource: MisSource = {
   name: `MISW (MySQL @ ${process.env.MIS_DB_HOST ?? "?"})`,
 
@@ -175,23 +195,18 @@ export const mysqlSource: MisSource = {
     }));
   },
 
-  async listLabx() {
-    // แถวหัวกลุ่มมี title = 'LABX' · แถวรายการย่อย title = รหัสแลป (L03), item = ชื่อ, ser = คีย์
-    const rows = await q<{ title: string; name: string | null; ser: number; item: string; unit: string | null }>(
-      `SELECT title, name, ser, item, unit FROM labx
-        WHERE cancel = 0 AND title <> 'LABX' AND item <> ''
-        ORDER BY title, ser`,
-      []
+  async listPreoLabItems(preoIds) {
+    if (!preoIds.length) return new Map();
+    const rows = await q<PreordLabRow>(
+      "SELECT txn, code, name, lst FROM preord WHERE txn IN (?) AND what = 'L' ORDER BY txn, ser",
+      [preoIds]
     );
-    return rows
-      .map((r) => ({
-        code: String(r.title).trim(),
-        group: String(r.name ?? "").trim(),
-        ser: Number(r.ser),
-        item: String(r.item).trim(),
-        unit: String(r.unit ?? "").replace(/\s*\*?\s*$/, "").trim(),
-      }))
-      .filter((r) => r.item && !/^(@|<<|#)/.test(r.item));
+    const codes = [...new Set(rows.map((row) => row.code.trim()).filter(Boolean))];
+    return preoLabItems(rows, codes.length ? await labxOptions(codes) : []);
+  },
+
+  async listLabx() {
+    return labxOptions();
   },
 };
 

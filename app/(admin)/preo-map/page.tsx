@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import MasterDataNav from "@/components/MasterDataNav";
 import PageHeader from "@/components/PageHeader";
-import type { PreoMapDTO, PreoEntry, TopicDTO } from "@/lib/report-template";
+import type { PreoMapDTO, PreoEntry, PreoLabItem, TopicDTO } from "@/lib/report-template";
 
 const CARD = "rounded-2xl border border-slate-200 bg-white p-4 sm:p-5";
 const IN = "min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-[#1259bd]";
@@ -39,11 +39,11 @@ const statusColors = {
 
 function statusOf({ map }: PreoEntry): Status {
   if (!map) return "pending";
-  if (!map.isCheckup) return "not";
-  return map.topicIds.length === 0 ? "pending" : "checkup";
+  return map.isCheckup ? "checkup" : "not";
 }
 
-type PageData = { rows: PreoEntry[]; topics: TopicDTO[] };
+type TopicOption = Pick<TopicDTO, "id" | "name" | "active">;
+type PageData = { rows: PreoEntry[]; topics: TopicOption[] };
 type Lookup =
   | { state: "idle" | "searching" }
   | { state: "error"; message: string }
@@ -60,7 +60,7 @@ export default function PreoMapPage() {
   const [editing, setEditing] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
-  const [saved, setSaved] = useState<{ name: string; status: Status } | null>(null);
+  const [saved, setSaved] = useState<{ name: string; status: Status; addedItems?: number } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -71,7 +71,7 @@ export default function PreoMapPage() {
           fetch("/api/templates", { cache: "no-store", signal: controller.signal }),
         ]);
         const packageData: { rows: PreoEntry[]; error?: string } = await packages.json();
-        const topicData: { topics: TopicDTO[]; error?: string } = await topics.json();
+        const topicData: { topics: TopicOption[]; error?: string } = await topics.json();
         if (!packages.ok) throw new Error(packageData.error ?? "โหลดชุดตรวจที่ตั้งค่าแล้วไม่ได้");
         if (!topics.ok) throw new Error(topicData.error ?? "โหลดหัวข้อผลสรุปไม่ได้");
         if (!controller.signal.aborted) {
@@ -112,6 +112,21 @@ export default function PreoMapPage() {
     }
   }
 
+  async function createTopic(name: string): Promise<number> {
+    const response = await fetch("/api/templates", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "saveTopic", name, itemIds: [] }),
+    });
+    const result: { id?: number; error?: string } = await response.json();
+    if (!response.ok || typeof result.id !== "number") {
+      throw new Error(result.error ?? "สร้างหัวข้อผลสรุปไม่ได้");
+    }
+    const topic = { id: result.id, name, active: true };
+    setData((current) => current && { ...current, topics: [...current.topics, topic] });
+    return topic.id;
+  }
+
   async function save(row: PreoEntry, decision: Decision) {
     if (saving) return;
     setSaving(true);
@@ -125,13 +140,20 @@ export default function PreoMapPage() {
           preoTxn: row.preoTxn, preoCode: row.preoCode, ...decision,
         }),
       });
-      const result: { map?: PreoMapDTO; error?: string } = await response.json();
+      const result: { map?: PreoMapDTO; addedItems?: number; error?: string } = await response.json();
       if (!response.ok) throw new Error(result.error ?? "บันทึกการจับคู่ไม่ได้");
       if (!("action" in decision) && !result.map) throw new Error("ไม่ได้รับข้อมูลการจับคู่หลังบันทึก");
       const { map } = result;
       const updated: PreoEntry = "action" in decision || !map
         ? { ...row, map: null }
-        : { preoTxn: map.preoTxn, preoCode: map.preoCode, preoName: map.preoName, map };
+        : {
+            ...row,
+            preoTxn: map.preoTxn,
+            preoCode: map.preoCode,
+            preoName: map.preoName,
+            map,
+            missingLabItems: map.isCheckup && row.labItems ? 0 : row.missingLabItems,
+          };
       setData((current) => {
         if (!current) return current;
         const otherRows = current.rows.filter((entry) => entry.preoTxn !== row.preoTxn);
@@ -142,7 +164,11 @@ export default function PreoMapPage() {
         ? { ...current, rows: current.rows.map((entry) => entry.preoTxn === row.preoTxn ? updated : entry) }
         : current);
       setEditing(null);
-      setSaved({ name: updated.preoName || updated.preoCode, status: statusOf(updated) });
+      setSaved({
+        name: updated.preoName || updated.preoCode,
+        status: statusOf(updated),
+        addedItems: map?.isCheckup ? result.addedItems : undefined,
+      });
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : "บันทึกการจับคู่ไม่ได้");
     } finally {
@@ -169,7 +195,7 @@ export default function PreoMapPage() {
       <PageHeader
         icon="plug"
         title="จับคู่ชุดตรวจ"
-        subtitle="กรอกรหัสชุดตรวจเพื่อดึงชื่อจาก MIS แล้วเลือกหัวข้อผลสรุป"
+        subtitle="กรอกรหัสชุดตรวจเพื่อดูรายการจาก MIS และบันทึกการจับคู่"
         actions={<Link href="/templates" className={SECONDARY}>จัดการหัวข้อผลสรุป</Link>}
       />
       <MasterDataNav current="/preo-map" />
@@ -207,15 +233,16 @@ export default function PreoMapPage() {
       {loading && <p role="status" className={`${CARD} mt-4 text-sm text-slate-600`}>กำลังโหลดชุดตรวจ…</p>}
       {data && !loading && !loadError && lookup.state !== "searching" && (
         <>
-          {!topics.some((topic) => topic.active) && (
-            <p className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
-              เพิ่มหัวข้อผลสรุปเพื่อใช้จับคู่ชุดตรวจสุขภาพ{" "}
-              <Link href="/templates" className="font-semibold underline">ไปที่หัวข้อผลสรุป</Link>
-            </p>
-          )}
           {saved && (
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
-              <p role="status">บันทึก {saved.name} เป็น “{statusLabels[saved.status]}” แล้ว</p>
+              <p role="status">
+                บันทึก {saved.name} เป็น “{statusLabels[saved.status]}” แล้ว
+                {saved.addedItems !== undefined && (
+                  <span className="mt-1 block">
+                    {saved.addedItems > 0 ? `เพิ่มเข้าคลัง ${saved.addedItems} รายการ` : "ไม่มีรายการใหม่ที่ต้องเพิ่มเข้าคลัง"}
+                  </span>
+                )}
+              </p>
               {!showingLookup && filter !== saved.status && filter !== "all" && (
                 <button type="button" className="font-semibold underline" onClick={() => setFilter(saved.status)}>
                   ดูในกลุ่ม{statusLabels[saved.status]}
@@ -296,12 +323,14 @@ export default function PreoMapPage() {
                         {isEditing ? "ยกเลิก" : status === "pending" ? "ตั้งค่า" : "แก้ไข"}
                       </button>
                     </div>
+                    {row.labItems && <PackageLabList items={row.labItems} missing={row.missingLabItems ?? 0} />}
                     {isEditing && (
                       <PackageEditor
                         row={row}
                         topics={topics}
                         saving={saving}
                         error={saveError}
+                        onCreateTopic={createTopic}
                         onSave={(decision) => void save(row, decision)}
                       />
                     )}
@@ -316,11 +345,55 @@ export default function PreoMapPage() {
   );
 }
 
-function PackageEditor({ row, topics, saving, error, onSave }: {
+function PackageLabList({ items, missing }: { items: PreoLabItem[]; missing: number }) {
+  const groups = new Map<string, PreoLabItem[]>();
+  for (const item of items) {
+    const group = groups.get(item.code) ?? [];
+    group.push(item);
+    groups.set(item.code, group);
+  }
+
+  if (!items.length) return <p className="mt-3 text-sm text-slate-600">ชุดนี้ไม่มีรายการย่อยแล็บใน MIS</p>;
+
+  return (
+    <details open className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+      <summary className="cursor-pointer text-sm font-semibold text-slate-900">
+        รายการตรวจในชุด ({items.length})
+      </summary>
+      {missing > 0 && (
+        <p className="mt-2 text-xs text-slate-600">
+          มี {missing} รายการที่จะเพิ่มเข้าคลังเมื่อบันทึกเป็นชุดตรวจสุขภาพ
+        </p>
+      )}
+      <div className="mt-2 max-h-80 space-y-3 overflow-y-auto">
+        {[...groups].map(([code, group]) => (
+          <div key={code}>
+            <h3 className="mb-1 text-xs font-semibold text-slate-700">
+              {code} {group.find(({ labx }) => labx?.group)?.labx?.group}
+            </h3>
+            <ul className="grid gap-1 sm:grid-cols-2">
+              {group.map(({ name, labx }) => (
+                <li key={name} className="flex flex-wrap items-baseline justify-between gap-x-2 rounded-md bg-white px-2 py-1 text-sm">
+                  <span>{labx?.item ?? name}</span>
+                  <span className="text-xs text-slate-600">
+                    {labx ? [labx.unit, `เลขรายการ ${labx.ser}`].filter(Boolean).join(" · ") : "ต้องตรวจสอบข้อมูลแล็บ"}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+function PackageEditor({ row, topics, saving, error, onCreateTopic, onSave }: {
   row: PreoEntry;
-  topics: TopicDTO[];
+  topics: TopicOption[];
   saving: boolean;
   error: string;
+  onCreateTopic: (name: string) => Promise<number>;
   onSave: (decision: Decision) => void;
 }) {
   const [classification, setClassification] = useState<"" | "checkup" | "not">(() => {
@@ -329,12 +402,32 @@ function PackageEditor({ row, topics, saving, error, onSave }: {
   });
   const savedTopicIds = row.map?.topicIds ?? [];
   const [topicIds, setTopicIds] = useState(savedTopicIds);
+  const [newTopic, setNewTopic] = useState<string | null>(null);
+  const [topicError, setTopicError] = useState("");
+  const [creatingTopic, setCreatingTopic] = useState(false);
   const topicsById = new Map(topics.map((topic) => [topic.id, topic]));
   const availableTopics = topics.filter((topic) => topic.active && !topicIds.includes(topic.id));
   const topicsChanged = topicIds.length !== savedTopicIds.length || topicIds.some((id, index) => id !== savedTopicIds[index]);
   const canSave = classification === "not"
     ? row.map?.isCheckup !== false
-    : classification === "checkup" && topicIds.length > 0 && (row.map?.isCheckup !== true || topicsChanged);
+    : classification === "checkup"
+      && (row.map?.isCheckup !== true || topicsChanged || (row.missingLabItems ?? 0) > 0);
+
+  async function addTopic() {
+    const name = newTopic?.trim();
+    if (!name || creatingTopic || saving) return;
+    setCreatingTopic(true);
+    setTopicError("");
+    try {
+      const id = await onCreateTopic(name);
+      setTopicIds((current) => [...current, id]);
+      setNewTopic(null);
+    } catch (error) {
+      setTopicError(error instanceof Error ? error.message : "สร้างหัวข้อผลสรุปไม่ได้");
+    } finally {
+      setCreatingTopic(false);
+    }
+  }
 
   function moveTopic(index: number, offset: -1 | 1) {
     setTopicIds((current) => {
@@ -351,12 +444,12 @@ function PackageEditor({ row, topics, saving, error, onSave }: {
       className="mt-3 rounded-xl border border-blue-100 bg-blue-50/50 p-3 sm:p-4"
       onSubmit={(event) => {
         event.preventDefault();
-        if (saving || !canSave) return;
+        if (saving || creatingTopic || !canSave) return;
         if (classification === "not") onSave({ isCheckup: false });
         else if (classification === "checkup") onSave({ isCheckup: true, topicIds });
       }}
     >
-      <fieldset disabled={saving} className="min-w-0">
+      <fieldset disabled={saving || creatingTopic} className="min-w-0">
         <div className="grid gap-4">
           <label className="grid max-w-sm gap-1 text-sm font-semibold text-slate-700">
             การนำเข้าคิว
@@ -371,7 +464,8 @@ function PackageEditor({ row, topics, saving, error, onSave }: {
           </label>
           {classification === "checkup" && (
             <fieldset className="grid gap-2">
-              <legend className="mb-2 text-sm font-semibold text-slate-700">หัวข้อผลสรุปในชุดตรวจ</legend>
+              <legend className="mb-2 text-sm font-semibold text-slate-700">หัวข้อผลสรุปในชุดตรวจ (ไม่บังคับ)</legend>
+              {topicIds.length === 0 && <p className="text-sm text-slate-600">บันทึกก่อนได้ แล้วค่อยเพิ่มหัวข้อภายหลัง</p>}
               {topicIds.length > 0 && (
                 <ol className="overflow-hidden rounded-lg border border-blue-100 bg-white">
                   {topicIds.map((id, index) => {
@@ -413,15 +507,42 @@ function PackageEditor({ row, topics, saving, error, onSave }: {
               )}
               <label className="grid max-w-sm gap-1 text-sm font-medium text-slate-700">
                 เพิ่มหัวข้อผลสรุป
-                <select className={IN} value="" disabled={availableTopics.length === 0}
-                  onChange={(event) => {
-                    const selected = availableTopics.find((topic) => String(topic.id) === event.target.value);
+                <select className={IN} value="" onChange={(event) => {
+                  const value = event.target.value;
+                  if (value === "new") {
+                    setNewTopic("");
+                    setTopicError("");
+                  } else {
+                    const selected = availableTopics.find((topic) => String(topic.id) === value);
                     if (selected) setTopicIds((current) => [...current, selected.id]);
-                  }}>
-                  <option value="">{availableTopics.length ? "เลือกหัวข้อ" : "ไม่มีหัวข้อให้เพิ่ม"}</option>
+                  }
+                }}>
+                  <option value="">เลือกหัวข้อ</option>
                   {availableTopics.map((topic) => <option key={topic.id} value={topic.id}>{topic.name}</option>)}
+                  <option value="new">สร้างหัวข้อใหม่</option>
                 </select>
               </label>
+              {newTopic !== null && (
+                <div className="grid gap-2 rounded-lg border border-blue-100 bg-white p-3">
+                  <label className="grid max-w-sm gap-1 text-sm font-medium text-slate-700">
+                    ชื่อหัวข้อใหม่
+                    <input className={IN} value={newTopic} maxLength={200}
+                      onChange={(event) => setNewTopic(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                        event.preventDefault();
+                        void addTopic();
+                      }} />
+                  </label>
+                  {topicError && <p role="alert" className="text-sm text-red-800">{topicError}</p>}
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className={PRIMARY} disabled={!newTopic.trim()} onClick={() => void addTopic()}>
+                      {creatingTopic ? "กำลังสร้าง…" : "สร้างและเลือกหัวข้อ"}
+                    </button>
+                    <button type="button" className={SECONDARY} onClick={() => setNewTopic(null)}>ยกเลิกการสร้างหัวข้อ</button>
+                  </div>
+                </div>
+              )}
             </fieldset>
           )}
         </div>

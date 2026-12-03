@@ -1,6 +1,6 @@
 import { prisma } from "./db";
 import { auth, type SessionUser } from "./auth";
-import { itemKey, type ItemDTO, type ItemSource, type PreoMapDTO, type TopicDTO } from "./report-template";
+import { itemKey, type ItemDTO, type ItemInput, type ItemSource, type PreoLabItem, type PreoMapDTO, type TopicDTO } from "./report-template";
 
 export class HttpError extends Error {
   constructor(public status: number, message: string) {
@@ -164,12 +164,34 @@ function requirePreoId(value: unknown): number {
   return value === 0 ? 0 : requireId(value, "เลขอ้างอิงชุดตรวจ");
 }
 
-export async function setPreoMap(body: Record<string, unknown>, by: string): Promise<PreoMapDTO> {
+function preoCatalogItems(labItems: PreoLabItem[]) {
+  return labItems.flatMap(({ labx }) => {
+    if (!labx) return [];
+    const item = { source: "lab", code: labx.code, ser: labx.ser, name: labx.item } satisfies ItemInput;
+    return [{ ...item, identity: itemKey(item) }];
+  });
+}
+
+export async function missingPreoLabItemCounts(labItemsByPackage: Map<number, PreoLabItem[]>): Promise<Map<number, number>> {
+  const keysByPackage = [...labItemsByPackage].map(([id, items]) => ({
+    id,
+    keys: preoCatalogItems(items).map(({ identity }) => identity),
+  }));
+  const identities = [...new Set(keysByPackage.flatMap(({ keys }) => keys))];
+  if (!identities.length) return new Map();
+
+  const existing = await prisma.item.findMany({ where: { identity: { in: identities } }, select: { identity: true } });
+  const known = new Set(existing.map(({ identity }) => identity));
+  return new Map(keysByPackage.map(({ id, keys }) => [id, keys.filter((key) => !known.has(key)).length]));
+}
+
+export async function setPreoMap(body: Record<string, unknown>, by: string, labItems: PreoLabItem[]) {
   const preoTxn = requirePreoId(body.preoTxn);
   const { isCheckup } = body;
   if (typeof isCheckup !== "boolean") throw new HttpError(400, "กรุณาระบุว่าจะนำชุดตรวจเข้าคิวหรือไม่");
-  const topicIds = isCheckup ? readIds(body.topicIds, "หัวข้อผลสรุป") : [];
-  if (isCheckup && !topicIds.length) throw new HttpError(400, "กรุณาเลือกอย่างน้อยหนึ่งหัวข้อผลสรุป");
+  const topicIds = isCheckup ? readIds(body.topicIds ?? [], "หัวข้อผลสรุป") : [];
+
+  const items = isCheckup ? preoCatalogItems(labItems) : [];
 
   const data = {
     preoCode: typeof body.preoCode === "string" ? body.preoCode.trim() : "",
@@ -191,8 +213,9 @@ export async function setPreoMap(body: Record<string, unknown>, by: string): Pro
 
     const topics = topicIds.map((topicId, sort) => ({ preoId: preoTxn, topicId, sort }));
     await tx.preoTemplate.deleteMany({ where: { preoId: preoTxn } });
-    await tx.preoTemplate.createMany({ data: topics });
-    return preoDto({ ...row, topics });
+    if (topics.length > 0) await tx.preoTemplate.createMany({ data: topics });
+    const imported = items.length ? await tx.item.createMany({ data: items, skipDuplicates: true }) : { count: 0 };
+    return { map: preoDto({ ...row, topics }), addedItems: imported.count };
   });
 }
 
@@ -202,7 +225,7 @@ export async function clearPreoMap(value: unknown) {
 
 export async function listCheckupPreoIds(): Promise<number[]> {
   const rows = await prisma.preoMap.findMany({
-    where: { isCheckup: true, topics: { some: {} } },
+    where: { isCheckup: true },
     select: { preoTxn: true },
   });
   return rows.map(({ preoTxn }) => preoTxn);

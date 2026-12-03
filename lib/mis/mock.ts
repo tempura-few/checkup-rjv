@@ -76,6 +76,9 @@ export const mockSource: MisSource = {
     return PACKAGES.filter((p) => p.id.toLowerCase() === code.toLowerCase())
       .map((p) => ({ preoTxn: mockPreoTxn(p.id), preoCode: p.id, preoName: p.name }));
   },
+  async listPreoLabItems() {
+    return new Map();
+  },
   async listLabx() {
     return MOCK_LABX;
   },

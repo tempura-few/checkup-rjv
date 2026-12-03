@@ -91,6 +91,7 @@ MIS_DB_PASS=...
 |---|---|
 | คิวรายวัน | `reg` (วันที่ = `reg.date`) + ชื่อบริษัท `mis.comp` · เฉพาะ visit ที่มีชุด order ใน `preord_ad` |
 | แพ็กเกจ | `preord_ad.txn` → `preo.code` (visit มีหลายชุด = เลือกชุดแรกที่สั่ง) |
+| รายการในชุดตรวจ | `preord.txn` → `preo.txn` แล้วอ่านรายการแล็บจาก `preord.lst` และเติมรายละเอียดจาก `labx` |
 | Vital signs | `reg.wt`, `reg.under` (ส่วนสูง), `reg.bp`/`bp2`, `reg.pulse`/`pulse2` (รอบ 2 ใช้ก่อนถ้ามีค่า) · BMI คำนวณเอง |
 | ผลแลป | `lab.lst` / `lab.rep` แยกด้วย `;` จับคู่ตามลำดับ → หน่วย + ค่าปกติตามเพศจาก `labx` (`title` = `lab.code`, `code` = รายการย่อย, `cancel = 0`) |
 | ชื่อรายการ | ตัวเชื่อมส่ง**ตำแหน่งต้นทาง**มา (`reg.wt`, `lab.L01:BUN`) แล้วหน้าเว็บแปลงเป็นชื่อในรายงานตาม **หน้า Mapping ③** (ตาราง MISW + ช่อง/รหัส) — แอดมินแก้รหัสแลปเองได้ ไม่ต้องแก้โค้ด · รหัสย่อยแลปตั้งต้นยังเป็นค่าเดา ต้องเทียบกับ `labx.code` จริง |
@@ -98,7 +99,7 @@ MIS_DB_PASS=...
 คีย์: ในระบบเรา `vn` = `reg.txn` (ไม่ซ้ำ ใช้ดึงผล) และเลขคิว = `reg.vn` (ลำดับในวัน `001`)
 · ผลครบ = ทุกรายการย่อยใน `lab.lst` มีค่า (ตาราง `lab` ไม่มีสถานะ "reported")
 
-**สิ่งที่ขอจาก IT:** user ที่ `GRANT SELECT` ได้แค่ `reg, mis, lab, labx, preord_ad, preo` (บน replica ถ้ามี)
+**สิ่งที่ขอจาก IT:** user ที่ `GRANT SELECT` ได้แค่ `reg, mis, lab, labx, preord_ad, preord, preo` (บน replica ถ้ามี)
 และโครงสร้างตาราง `lis`, `radlbl`, `doc`, `tbllu` — ยังทำไม่ได้: สถานะ reported, ผลอ่าน X-ray, ชื่อแพทย์, กรองเฉพาะห้องตรวจสุขภาพ
 
 ```sql
@@ -108,6 +109,7 @@ GRANT SELECT ON mis.mis       TO 'report_ro'@'<ip>';
 GRANT SELECT ON mis.lab       TO 'report_ro'@'<ip>';
 GRANT SELECT ON mis.labx      TO 'report_ro'@'<ip>';
 GRANT SELECT ON mis.preord_ad TO 'report_ro'@'<ip>';
+GRANT SELECT ON mis.preord    TO 'report_ro'@'<ip>';
 GRANT SELECT ON mis.preo      TO 'report_ro'@'<ip>';
 ```
 

@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import type { PreoEntry } from "@/lib/report-template";
-import { HttpError, clearPreoMap, errorResponse, listPreoMaps, readSettingsBody, sessionUser, setPreoMap } from "@/lib/templates-db";
+import { HttpError, clearPreoMap, errorResponse, listPreoMaps, missingPreoLabItemCounts, readSettingsBody, sessionUser, setPreoMap } from "@/lib/templates-db";
 import { clearQueueCache, mis } from "@/lib/mis";
 
 export const dynamic = "force-dynamic";
@@ -23,9 +23,17 @@ export async function GET(request: NextRequest) {
     }
 
     const packages = await mis.findPreosByCode(requirePreoCode(code));
-    const maps = packages.length ? await listPreoMaps(packages.map(({ preoTxn }) => preoTxn)) : [];
+    if (!packages.length) return Response.json({ rows: [] });
+    const ids = packages.map(({ preoTxn }) => preoTxn);
+    const [maps, labItems] = await Promise.all([listPreoMaps(ids), mis.listPreoLabItems(ids)]);
+    const missing = await missingPreoLabItemCounts(labItems);
     const byTxn = new Map(maps.map((map) => [map.preoTxn, map]));
-    const rows: PreoEntry[] = packages.map((pack) => ({ ...pack, map: byTxn.get(pack.preoTxn) ?? null }));
+    const rows: PreoEntry[] = packages.map((pack) => ({
+      ...pack,
+      map: byTxn.get(pack.preoTxn) ?? null,
+      labItems: labItems.get(pack.preoTxn) ?? [],
+      missingLabItems: missing.get(pack.preoTxn) ?? 0,
+    }));
     return Response.json({ rows });
   } catch (error) {
     return errorResponse(error);
@@ -46,9 +54,10 @@ export async function POST(request: Request) {
     const pack = packages.find(({ preoTxn }) => preoTxn === body.preoTxn);
     if (!pack) throw new HttpError(404, "ไม่พบชุดตรวจนี้ใน MIS กรุณาค้นหารหัสใหม่");
 
-    const map = await setPreoMap({ ...body, ...pack }, user.name);
+    const labItems = body.isCheckup === true ? (await mis.listPreoLabItems([pack.preoTxn])).get(pack.preoTxn) ?? [] : [];
+    const result = await setPreoMap({ ...body, ...pack }, user.name, labItems);
     clearQueueCache();
-    return Response.json({ map });
+    return Response.json(result);
   } catch (error) {
     return errorResponse(error);
   }

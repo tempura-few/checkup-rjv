@@ -1,4 +1,5 @@
 import type { LabResult, Sex } from "../data";
+import type { LabxOption, PreoLabItem } from "../report-template";
 
 // ============================================================
 // แปลงข้อมูลดิบจากตาราง MISW จริง → รูปแบบที่ระบบเราใช้ (ฟังก์ชันล้วน ไม่แตะ DB — ทดสอบได้)
@@ -45,6 +46,31 @@ export function splitLab(lst: unknown, rep: unknown): LabCell[] {
 
 // แถวที่ถูกยกเลิก (ทั้งแถวสั่งเดิมและแถวยกเลิก amt -1) ชื่อขึ้นต้น "*Cancel*"
 export const isCancelled = (r: { name?: unknown }) => /^\*cancel\*/i.test(String(r.name ?? "").trim());
+
+export type PreordLabRow = { txn: number; code: string; name: string | null; lst: string | null };
+
+export function preoLabItems(rows: PreordLabRow[], labx: LabxOption[]): Map<number, PreoLabItem[]> {
+  const keyOf = (code: string, item: string) => `${code.trim().toLowerCase()}:${item.trim().toLowerCase()}`;
+  const byItem = new Map<string, LabxOption | null>();
+  for (const entry of labx) {
+    const key = keyOf(entry.code, entry.item);
+    if (entry.ser > 0) byItem.set(key, byItem.has(key) ? null : entry);
+  }
+
+  const packages = new Map<number, Map<string, PreoLabItem>>();
+  for (const row of rows) {
+    const code = row.code.trim();
+    if (!code || isCancelled(row)) continue;
+    const items = packages.get(row.txn) ?? new Map<string, PreoLabItem>();
+    packages.set(row.txn, items);
+    for (const { code: name } of splitLab(row.lst, "")) {
+      const key = keyOf(code, name);
+      if (!items.has(key)) items.set(key, { code, name, labx: byItem.get(key) ?? null });
+    }
+  }
+
+  return new Map([...packages].map(([txn, items]) => [txn, [...items.values()]]));
+}
 
 // สถานะอนุมัติของแถว: true/false ตาม @Approved · null = แถวนี้ไม่มีช่อง @Approved
 export function labApproved(r: { lst?: unknown; rep?: unknown }): boolean | null {

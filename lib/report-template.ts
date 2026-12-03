@@ -40,7 +40,11 @@ export type PreoPackage = {
   preoName: string;
 };
 
-export type PreoEntry = PreoPackage & { map: PreoMapDTO | null };
+export type PreoEntry = PreoPackage & {
+  map: PreoMapDTO | null;
+  labItems?: PreoLabItem[];
+  missingLabItems?: number;
+};
 
 // รายการแล็บย่อยจาก MIS labx (ใช้เลือกเข้าหัวข้อ)
 export type LabxOption = {
@@ -49,6 +53,12 @@ export type LabxOption = {
   ser: number;
   item: string; // labx.item เช่น FBS
   unit: string;
+};
+
+export type PreoLabItem = {
+  code: string;
+  name: string;
+  labx: LabxOption | null;
 };
 
 export function itemKey(i: Pick<ItemInput, "source" | "code" | "ser">): string {

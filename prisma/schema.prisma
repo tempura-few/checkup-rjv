@@ -146,7 +146,7 @@ model PreoTemplate {
   @@map("preo_template")
 }
 
-// ชุดตรวจสุขภาพเข้าคิวเมื่อมีหัวข้อผูกไว้ใน preo_template
+// ชุดตรวจที่ตั้งเป็นตรวจสุขภาพเข้าคิวได้ ส่วนหัวข้อผลสรุปตั้งเพิ่มได้ภายหลัง
 model PreoMap {
   preoTxn   Int            @id // preo.txn = preord_ad.ord_ser (code ซ้ำได้ จึงไม่ใช้เป็นคีย์)
   preoCode  String // snapshot ไว้แสดง/ค้นหา

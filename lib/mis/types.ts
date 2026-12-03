@@ -1,5 +1,5 @@
 import type { LabResult } from "../data";
-import type { LabxOption, PreoPackage } from "../report-template";
+import type { LabxOption, PreoLabItem, PreoPackage } from "../report-template";
 
 // ============================================================
 // สัญญาข้อมูลระหว่างระบบเรา ↔ MIS (อ่านอย่างเดียว)
@@ -38,6 +38,7 @@ export interface MisSource {
   // รายการที่มีผลแล้วของหลาย visit (ใช้ตามผลที่ออกช้าของเคสที่เซ็นไปแล้ว)
   receivedItems(vns: string[]): Promise<Record<string, string[]>>;
   findPreosByCode(code: string): Promise<PreoPackage[]>;
+  listPreoLabItems(preoIds: number[]): Promise<Map<number, PreoLabItem[]>>;
   // รายการแล็บย่อยทั้งหมดจาก labx — ใช้เลือกรายการเข้าหัวข้อผลสรุป
   listLabx(): Promise<LabxOption[]>;
 }
