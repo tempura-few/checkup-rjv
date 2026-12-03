@@ -82,37 +82,79 @@ model Customer {
   transactions Transaction[]
 }
 
-model Package {
-  id           String        @id // PKG-A
-  name         String
-  price        Int           @default(0)
-  hasEkg       Boolean       @default(false)
-  itemKeys     String[] // สมาชิก mapping item keys
-  transactions Transaction[]
-}
-
 model Unit {
   code String @id
   th   String
 }
 
-model GroupDef {
-  name String @id
+// ---------- ผลสรุปในรายงาน (MIS ไม่มี — เราตั้งเอง ครั้งเดียว) ----------
+// ชุดตรวจของ รพ. (MIS preo) → หัวข้อผลสรุป → รายการตรวจกลาง
+// ค่าผล/เกณฑ์ปกติอ่านสดจาก MIS ทุกครั้ง — ที่นี่เก็บแค่ "อะไรอยู่หัวข้อไหน"
+
+enum ItemSource {
+  lab // MIS lab: code = lab.code (L03), ser = labx.ser ของรายการย่อย
+  rad // MIS rad: code = rad.code (G04)
+  etc // MIS etc: code = etcx.code (12-00018)
+  manual // กรอกในระบบเรา (ตรวจร่างกาย, สายตา…)
 }
 
-model MappingItem {
-  id        String  @id @default(uuid())
-  key       String  @unique
-  group     String
-  unit      String
-  lo        Float?
-  hi        Float?
-  textItem  Boolean @default(false)
-  misTable  String
-  misColumn String
-  transform String  @default("raw")
-  enabled   Boolean @default(true)
-  custom    Boolean @default(false)
+model ResultTopic {
+  id        Int               @id @default(autoincrement())
+  name      String            @unique
+  sort      Int               @default(0)
+  active    Boolean           @default(true)
+  items     TopicResultItem[]
+  preos     PreoTemplate[]
+  updatedAt DateTime          @updatedAt
+
+  @@map("topic_result")
+}
+
+model Item {
+  id       Int               @id @default(autoincrement())
+  identity String            @unique
+  name     String
+  source   ItemSource
+  code     String
+  ser      Int?
+  topics   TopicResultItem[]
+
+  @@map("item")
+}
+
+model TopicResultItem {
+  topicResultId Int         @map("topic_result_id")
+  topic         ResultTopic @relation(fields: [topicResultId], references: [id], onDelete: Cascade)
+  itemId        Int         @map("item_id")
+  item          Item        @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  sort          Int         @default(0)
+
+  @@id([topicResultId, itemId])
+  @@index([itemId])
+  @@map("topic_result_item")
+}
+
+model PreoTemplate {
+  preoId  Int         @map("preo_id")
+  preo    PreoMap     @relation(fields: [preoId], references: [preoTxn], onDelete: Cascade)
+  topicId Int         @map("topic_id")
+  topic   ResultTopic @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  sort    Int         @default(0)
+
+  @@id([preoId, topicId])
+  @@index([topicId])
+  @@map("preo_template")
+}
+
+// ชุดตรวจสุขภาพเข้าคิวเมื่อมีหัวข้อผูกไว้ใน preo_template
+model PreoMap {
+  preoTxn   Int            @id // preo.txn = preord_ad.ord_ser (code ซ้ำได้ จึงไม่ใช้เป็นคีย์)
+  preoCode  String // snapshot ไว้แสดง/ค้นหา
+  preoName  String
+  isCheckup Boolean
+  topics    PreoTemplate[]
+  updatedBy String
+  updatedAt DateTime       @updatedAt
 }
 
 model ConnectionSetting {
@@ -129,8 +171,7 @@ model Transaction {
   date        String // yyyy-mm-dd
   txn         Int
   hn          String
-  packageId   String
-  package     Package     @relation(fields: [packageId], references: [id])
+  packageId   String // MIS preo.code (ไม่มี FK — master ชุดตรวจอยู่ใน MIS)
   customerHn  String
   customer    Customer    @relation(fields: [customerHn], references: [hn])
   customerType TxnType

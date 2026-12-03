@@ -3,6 +3,7 @@ import type { LabResult } from "../data";
 import { mockSource } from "./mock";
 import { mysqlSource } from "./mysql";
 import type { MisQueueRow, MisResults } from "./types";
+import { listCheckupPreoIds } from "../templates-db";
 
 // ============================================================
 // จุดเดียวที่ระบบอ่าน MIS (ฝั่ง server เท่านั้น)
@@ -21,10 +22,15 @@ const cache: Cache = (g.__misQueueCache ??= new Map());
 export async function getQueue(date: string, fresh = false): Promise<{ rows: MisQueueRow[]; at: number }> {
   const hit = cache.get(date);
   if (!fresh && hit && Date.now() - hit.at < QUEUE_CACHE_MS) return hit;
-  const rows = await mis.listQueue(date);
+  const rows = await mis.listQueue(date, await listCheckupPreoIds());
   const entry = { at: Date.now(), rows };
   cache.set(date, entry);
   return entry;
+}
+
+// การจับคู่ชุดตรวจเปลี่ยน → คิวที่ cache ไว้ใช้ไม่ได้แล้ว
+export function clearQueueCache() {
+  cache.clear();
 }
 
 // hash เฉพาะค่าที่มีความหมายทางคลินิก (รายการ+ค่า+หน่วย) เรียงตามชื่อ — ลำดับแถวจาก DB ไม่มีผล

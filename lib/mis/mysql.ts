@@ -9,7 +9,7 @@ import type { MisQueueRow, MisSource } from "./types";
 // คีย์:
 //   MisQueueRow.vn  = reg.txn (running ไม่ซ้ำ — ทุกตารางสั่งเชื่อมด้วย txn)
 //   MisQueueRow.txn = reg.vn  (ลำดับลงทะเบียนในวัน "001" — ใช้เรียงคิว)
-// visit ตรวจสุขภาพ = visit ที่มีชุด order ใน preord_ad
+// visit ตรวจสุขภาพ = visit ที่มีชุด order (preord_ad) ที่จับคู่เป็นตรวจสุขภาพแล้ว (PreoMap)
 // ชื่อรายการที่ส่งออก = ตำแหน่งต้นทาง (reg.wt, lab.L01:BUN) — หน้าเว็บแปลงเป็นชื่อในรายงานตามหน้า Mapping
 // ยังไม่ได้: lis (สถานะ reported), radlbl (ผลอ่าน X-ray), doc (ชื่อแพทย์), tbllu
 // ============================================================
@@ -64,7 +64,7 @@ async function labxFor(rows: LabRow[]): Promise<LabxRow[]> {
   const codes = [...new Set(rows.map((r) => r.code))];
   if (!codes.length) return [];
   return q<LabxRow>(
-    "SELECT title, code, name, unit, normal, mnormal, fnormal FROM labx WHERE cancel = 0 AND title IN (?)",
+    "SELECT title, item, name, unit, normal, mnormal, fnormal FROM labx WHERE cancel = 0 AND title IN (?)",
     [codes]
   );
 }
@@ -96,25 +96,30 @@ type QueueSql = {
   sex: string | null;
   comp: string | null;
   package_code: string | null;
+  preo_txns: string | null;
 } & Record<string, unknown>;
 
 export const mysqlSource: MisSource = {
   name: `MISW (MySQL @ ${process.env.MIS_DB_HOST ?? "?"})`,
 
-  async listQueue(date) {
+  async listQueue(date, checkupPreos) {
+    if (!checkupPreos.length) return []; // ยังไม่ได้จับคู่ชุดตรวจ = ยังไม่มีคิว
     const f = visitFilter();
-    // MySQL 5.0: ใช้ subquery แทน window function — visit หนึ่งมีได้หลายชุด เลือกชุดแรกที่สั่ง
+    // MySQL 5.0: ใช้ subquery แทน window function · visit หนึ่งมีได้หลายชุด
     const list = await q<QueueSql>(
       `SELECT r.txn, r.vn, r.date, r.time, r.hn, r.ttl, r.name, r.lname, r.sex, m.comp,
               r.wt, r.under, r.bp, r.bp2, r.pulse, r.pulse2,
               (SELECT p.code FROM preord_ad a JOIN preo p ON p.txn = a.ord_ser
-                WHERE a.txn = r.txn ORDER BY a.date_ord, p.txn LIMIT 1) AS package_code
+                WHERE a.txn = r.txn AND a.cancel = 0 AND a.ord_ser IN (?)
+                ORDER BY a.date_ord, p.txn LIMIT 1) AS package_code,
+              (SELECT GROUP_CONCAT(DISTINCT a.ord_ser) FROM preord_ad a
+                WHERE a.txn = r.txn AND a.cancel = 0 AND a.ord_ser IN (?)) AS preo_txns
          FROM reg r
          LEFT JOIN mis m ON m.hn = r.hn
         WHERE r.date = ?${f.sql}
-          AND EXISTS (SELECT 1 FROM preord_ad a WHERE a.txn = r.txn)
+          AND EXISTS (SELECT 1 FROM preord_ad a WHERE a.txn = r.txn AND a.cancel = 0 AND a.ord_ser IN (?))
         ORDER BY r.vn`,
-      [date, ...f.params]
+      [checkupPreos, checkupPreos, date, ...f.params, checkupPreos]
     );
     const labs = await labRows(list.map((r) => String(r.txn)));
     return list.map((r): MisQueueRow => {
@@ -128,6 +133,7 @@ export const mysqlSource: MisSource = {
         name: `${String(r.ttl ?? "").trim()}${String(r.name ?? "").trim()} ${String(r.lname ?? "").trim()}`.trim(),
         sex: sexOf(r.sex),
         packageCode: String(r.package_code ?? "").trim(),
+        preoTxns: String(r.preo_txns ?? "").split(",").filter(Boolean).map(Number),
         companyId: r.comp?.trim() || undefined, // mis.comp = ชื่อบริษัท (ยังไม่มีตาราง master บริษัท)
         resultsReady: s.ready,
         resultCount: s.received.length,
@@ -155,6 +161,37 @@ export const mysqlSource: MisSource = {
     const regs = await q<Record<string, unknown>>(`SELECT txn, ${VITAL_COLS} FROM reg WHERE txn IN (?)`, [vns]);
     const regBy = new Map(regs.map((r) => [String(r.txn), r]));
     return Object.fromEntries(vns.map((v) => [v, received(regBy.get(v), labs.get(v) ?? []).received]));
+  },
+
+  async findPreosByCode(code) {
+    const rows = await q<{ txn: number; code: string; name: string | null }>(
+      "SELECT txn, code, name FROM preo WHERE code = ? ORDER BY txn DESC",
+      [code]
+    );
+    return rows.map((row) => ({
+      preoTxn: Number(row.txn),
+      preoCode: row.code.trim(),
+      preoName: String(row.name ?? "").trim(),
+    }));
+  },
+
+  async listLabx() {
+    // แถวหัวกลุ่มมี title = 'LABX' · แถวรายการย่อย title = รหัสแลป (L03), item = ชื่อ, ser = คีย์
+    const rows = await q<{ title: string; name: string | null; ser: number; item: string; unit: string | null }>(
+      `SELECT title, name, ser, item, unit FROM labx
+        WHERE cancel = 0 AND title <> 'LABX' AND item <> ''
+        ORDER BY title, ser`,
+      []
+    );
+    return rows
+      .map((r) => ({
+        code: String(r.title).trim(),
+        group: String(r.name ?? "").trim(),
+        ser: Number(r.ser),
+        item: String(r.item).trim(),
+        unit: String(r.unit ?? "").replace(/\s*\*?\s*$/, "").trim(),
+      }))
+      .filter((r) => r.item && !/^(@|<<|#)/.test(r.item));
   },
 };
 

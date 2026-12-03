@@ -23,7 +23,6 @@ import {
   type Transaction,
 } from "./data";
 import {
-  DEFAULT_UNITS,
   applyMapping,
   completenessOf,
   defaultMapping,
@@ -104,7 +103,6 @@ export function CheckupProvider({ children }: { children: ReactNode }) {
         const cfg = JSON.parse(raw) as MappingConfig;
         // config เก่าที่บันทึกก่อนมี master ตัวใหม่ — เติมค่าตั้งต้นให้ครบ
         const d = defaultMapping();
-        if (!Array.isArray(cfg.units)) cfg.units = d.units;
         if (!Array.isArray(cfg.groups)) cfg.groups = d.groups;
         if (!Array.isArray(cfg.doctors)) cfg.doctors = d.doctors;
         else

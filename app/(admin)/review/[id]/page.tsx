@@ -12,6 +12,7 @@ import {
   customerOf,
   packageOf,
   companyOf,
+  type LabResult,
 } from "@/lib/data";
 import { fetchMisResults, useCheckup } from "@/lib/store";
 import type { MisResults } from "@/lib/mis/types";
@@ -23,13 +24,19 @@ type Verify =
   | { state: "changed"; live: MisResults; diffs: { item: string; ours: string; mis: string }[] }
   | { state: "error"; msg: string };
 
-function diffResults(ours: { item: string; value: string }[], live: MisResults) {
-  const a = new Map(ours.map((r) => [r.item, r.value]));
-  const b = new Map(live.items.map((r) => [r.item, r.value]));
+function diffResults(ours: LabResult[], live: MisResults, unitsOnly: boolean) {
+  const a = new Map(ours.map((r) => [r.item, r]));
+  const b = new Map(live.items.map((r) => [r.item, r]));
+  const display = (r: LabResult) => [r.value, r.unit].filter(Boolean).join(" ");
   const out: { item: string; ours: string; mis: string }[] = [];
   for (const k of new Set([...a.keys(), ...b.keys()])) {
     if (k === PE_ITEM) continue; // แพทย์บันทึกเองในระบบเรา ไม่เทียบกับ MIS
-    if (a.get(k) !== b.get(k)) out.push({ item: k, ours: a.get(k) ?? "—", mis: b.get(k) ?? "(ไม่มีใน MIS)" });
+    const stored = a.get(k);
+    const current = b.get(k);
+    if (unitsOnly && (!stored || !current || stored.unit === current.unit)) continue;
+    const before = stored ? display(stored) : "—";
+    const after = current ? display(current) : "(ไม่มีใน MIS)";
+    if (before !== after) out.push({ item: k, ours: before, mis: after });
   }
   return out;
 }
@@ -135,16 +142,18 @@ function ReviewInner() {
 
   // เทียบค่ากับ MIS ทุกครั้งที่เปิดหน้า / หลังรีเฟรช snapshot (เฉพาะคิวที่ดึงมาจาก MIS จริง)
   const [verify, setVerify] = useState<{ key: string; v: Verify } | null>(null);
-  const verifyKey = t?.vn && t.step === "checklist" ? `${t.vn}:${t.snapshotHash}` : null;
+  const verifyKey = t?.vn && t.step === "checklist" ? `${t.vn}:${t.snapshotHash}:${t.snapshotAt}` : null;
   async function checkMis(): Promise<Verify | null> {
     if (!t?.vn || !verifyKey) return null;
     let v: Verify;
     try {
       const live = await fetchMisResults(t.vn);
+      const sameHash = live.hash === t.snapshotHash;
+      const diffs = diffResults(t.results, live, sameHash);
       v =
-        live.hash === t.snapshotHash
+        sameHash && diffs.length === 0
           ? { state: "same", at: live.fetchedAt }
-          : { state: "changed", live, diffs: diffResults(t.results, live) };
+          : { state: "changed", live, diffs };
     } catch (e) {
       v = { state: "error", msg: e instanceof Error ? e.message : String(e) };
     }
@@ -575,7 +584,7 @@ function ReviewInner() {
           <div className="font-semibold">
             {v.diffs.every((d) => d.ours === "—")
               ? "มีผลตามมาเพิ่มใน MIS หลังจากดึงมาทำใบประเมิน — ดึงเข้ามาก่อนอนุมัติ"
-              : "ค่าใน MIS เปลี่ยนหลังจากดึงมาทำใบประเมิน — ยังอนุมัติไม่ได้"}
+              : "ผลตรวจหรือหน่วยที่เก็บไว้ต่างจาก MIS กรุณาดึงข้อมูลล่าสุดก่อนอนุมัติ"}
           </div>
           <table className="mt-2 text-xs">
             <thead className="text-red-600">

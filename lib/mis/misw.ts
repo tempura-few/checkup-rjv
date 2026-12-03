@@ -20,21 +20,46 @@ export function sexOf(v: unknown): Sex | undefined {
   return undefined;
 }
 
-// ---- lab.lst / lab.rep คั่นด้วย ';' จับคู่ตามลำดับ เช่น "BUN;Cr;LDL" + "10;15;115"
-export function splitLab(lst: unknown, rep: unknown): { code: string; value: string }[] {
-  const codes = String(lst ?? "").split(";");
-  const values = String(rep ?? "").split(";");
-  const out: { code: string; value: string }[] = [];
-  codes.forEach((c, i) => {
-    const code = c.trim();
-    if (code) out.push({ code, value: (values[i] ?? "").trim() });
-  });
+// ---- lab.lst / lab.rep คั่นด้วย ';' จับคู่ตามตำแหน่ง (ตรวจกับข้อมูลจริง txn 6615124)
+//   lab.rep = "ผล;ผล;…|ช่วงปกติ;ช่วงปกติ;…" — ช่วงปกติหลัง '|' คือเกณฑ์ของ รพ. (เลือกตามเพศผู้ป่วยแล้ว)
+//   รายการควบคุมใน lst ไม่ใช่ผลตรวจ: @Comment, @Approved, "<< ชื่อกลุ่ม >>...", "# REMARK"
+//   @Approved มีค่า (OK/ok) = แล็บอนุมัติผลแถวนั้นแล้ว · rep = "Report PICTURE" = ผลเป็นรูป
+const CONTROL = /^(@|<<|#)/;
+
+export type LabCell = { code: string; value: string; ref: string };
+
+export function splitLab(lst: unknown, rep: unknown): LabCell[] {
+  const repS = String(rep ?? "");
+  const bar = repS.indexOf("|");
+  const values = (bar < 0 ? repS : repS.slice(0, bar)).split(";");
+  const refs = bar < 0 ? [] : repS.slice(bar + 1).split(";");
+  const out: LabCell[] = [];
+  String(lst ?? "")
+    .split(";")
+    .forEach((c, i) => {
+      const code = c.trim();
+      if (code && !CONTROL.test(code)) out.push({ code, value: (values[i] ?? "").trim(), ref: (refs[i] ?? "").trim() });
+    });
   return out;
 }
 
-export type LabxRow = { title: string; code: string; name?: string; unit?: string; normal?: string; mnormal?: string; fnormal?: string };
+// แถวที่ถูกยกเลิก (ทั้งแถวสั่งเดิมและแถวยกเลิก amt -1) ชื่อขึ้นต้น "*Cancel*"
+export const isCancelled = (r: { name?: unknown }) => /^\*cancel\*/i.test(String(r.name ?? "").trim());
 
-// ค่าปกติตามเพศ: mnormal / fnormal ก่อน ถ้าว่างใช้ normal
+// สถานะอนุมัติของแถว: true/false ตาม @Approved · null = แถวนี้ไม่มีช่อง @Approved
+export function labApproved(r: { lst?: unknown; rep?: unknown }): boolean | null {
+  const repS = String(r.rep ?? "").trim();
+  if (/^report picture$/i.test(repS)) return true;
+  const names = String(r.lst ?? "").split(";");
+  const i = names.findIndex((n) => /^@ap+r?oved/i.test(n.trim())); // MIS สะกด "@Appoved" ในบางกลุ่ม
+  if (i < 0) return null;
+  const bar = repS.indexOf("|");
+  return !!(bar < 0 ? repS : repS.slice(0, bar)).split(";")[i]?.trim();
+}
+
+export type LabxRow = { title: string; item: string; name?: string; unit?: string; normal?: string; mnormal?: string; fnormal?: string };
+
+// ค่าปกติจาก labx ตามเพศ: mnormal / fnormal ก่อน ถ้าว่างใช้ normal (ใช้เมื่อ lab.rep ไม่มีช่วงปกติ)
 export function refOf(x: LabxRow | undefined, sex?: Sex): string {
   if (!x) return "";
   const bySex = sex === "ชาย" ? x.mnormal : sex === "หญิง" ? x.fnormal : undefined;
@@ -44,40 +69,52 @@ export function refOf(x: LabxRow | undefined, sex?: Sex): string {
 export type LabRow = { txn: number | string; code: string; name: string; lst: string; rep: string; date?: string; time?: string };
 
 // แถว lab ของ visit เดียว → ผลแลป (เฉพาะรายการที่มีค่าแล้ว)
+// labx จับคู่ด้วย title (= lab.code) + item (labx.code ว่างทุกแถวในข้อมูลจริง)
 export function labResults(rows: LabRow[], labx: LabxRow[], sex?: Sex): LabResult[] {
-  const xIndex = new Map(labx.map((x) => [`${x.title}:${x.code}`, x]));
+  const xIndex = new Map(labx.map((x) => [`${String(x.title).trim()}:${String(x.item ?? "").trim()}`, x]));
   const out: LabResult[] = [];
   for (const r of rows) {
-    for (const { code, value } of splitLab(r.lst, r.rep)) {
+    if (isCancelled(r)) continue;
+    for (const { code, value, ref } of splitLab(r.lst, r.rep)) {
       if (!value) continue; // ยังไม่มีผล
-      const x = xIndex.get(`${r.code}:${code}`);
+      const x = xIndex.get(`${String(r.code).trim()}:${code}`);
       out.push({
         group: String(r.name ?? "").trim() || "Lab",
         item: labSource(r.code, code),
         value,
-        unit: String(x?.unit ?? "").trim(),
-        ref: refOf(x, sex),
-        flag: "normal", // flag คำนวณใหม่ฝั่งเราตาม mapping
+        unit: String(x?.unit ?? "").replace(/\s*\*?\s*$/, "").trim(),
+        ref: ref || refOf(x, sex), // เกณฑ์ของ รพ. ก่อน
+        flag: "normal", // flag คำนวณใหม่ฝั่งเรา
       });
     }
   }
   return out;
 }
 
-// สรุปสถานะผลแลปของ visit (MISW ไม่มีช่อง "reported" ในตาราง lab — ถือว่าครบเมื่อทุกรายการย่อยมีค่า)
+// สรุปสถานะผลแลปของ visit — ครบเมื่อทุกแถว (ที่ไม่ถูกยกเลิก) แล็บอนุมัติแล้ว
+// แถวที่ไม่มีช่อง @Approved ถือว่าครบเมื่อทุกรายการมีค่า
 export function labStatus(rows: LabRow[]): { ordered: number; received: string[]; ready: boolean; lastAt?: string } {
   let ordered = 0;
+  let allDone = true;
   const received: string[] = [];
   let lastAt: string | undefined;
   for (const r of rows) {
-    for (const { code, value } of splitLab(r.lst, r.rep)) {
+    if (isCancelled(r)) continue;
+    const cells = splitLab(r.lst, r.rep);
+    let filled = 0;
+    for (const { code, value } of cells) {
       ordered++;
-      if (value) received.push(labSource(r.code, code));
+      if (value) {
+        filled++;
+        received.push(labSource(r.code, code));
+      }
     }
+    const approved = labApproved(r);
+    if (approved === false || (approved === null && filled < cells.length)) allDone = false;
     const at = r.date ? `${String(r.date).slice(0, 10)} ${r.time ?? "00:00"}` : undefined;
     if (at && (!lastAt || at > lastAt)) lastAt = at;
   }
-  return { ordered, received, ready: ordered > 0 && received.length === ordered, lastAt };
+  return { ordered, received, ready: rows.some((r) => !isCancelled(r)) && allDone, lastAt };
 }
 
 // ---- Vital signs จากตาราง reg (รอบที่ 2 `*2` ใช้ถ้ามีค่า — วัดซ้ำ)

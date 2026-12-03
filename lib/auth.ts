@@ -33,8 +33,11 @@ declare module "@auth/core/jwt" {
 }
 
 // ---------- NextAuth v5 ----------
+const sessionCookieName = process.env.REPORT_CHECKUP_SESSION_COOKIE_NAME;
+
 export const { handlers, auth, signIn, signOut } = NextAuth({
   session: { strategy: "jwt" },
+  cookies: sessionCookieName ? { sessionToken: { name: sessionCookieName } } : undefined,
   pages: { signIn: "/login" },
   trustHost: true,
   providers: [

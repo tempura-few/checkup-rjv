@@ -1,5 +1,6 @@
 import { CUSTOMERS, PACKAGES, generateResults, suggestPackage, type LabResult } from "../data";
 import type { MisQueueRow, MisSource } from "./types";
+import { DEFAULT_TOPICS } from "../report-template";
 
 // ============================================================
 // MIS จำลอง — ทำตัวเหมือน DB view จริง:
@@ -61,12 +62,29 @@ function expectedCount(pkg: string) {
   return PACKAGES.find((p) => p.id === pkg)?.items?.length ?? 0;
 }
 
+// labx จำลอง = รายการแล็บในหัวข้อตั้งต้น
+const MOCK_LABX = DEFAULT_TOPICS.flatMap((t) => t.items)
+  .filter((i) => i.source === "lab" && i.ser != null)
+  .map((i) => ({ code: i.code, group: i.code === "L03" ? "Chemistry" : "Serology 1", ser: i.ser as number, item: i.name, unit: "" }));
+
+// แพ็กเกจจำลองทำตัวเป็นชุดตรวจ preo: preo.txn = 9000 + ลำดับใน PACKAGES
+const mockPreoTxn = (pkg: string) => 9000 + PACKAGES.findIndex((p) => p.id === pkg);
+
 export const mockSource: MisSource = {
   name: "MIS (mock · จำลอง)",
-  async listQueue(date) {
+  async findPreosByCode(code) {
+    return PACKAGES.filter((p) => p.id.toLowerCase() === code.toLowerCase())
+      .map((p) => ({ preoTxn: mockPreoTxn(p.id), preoCode: p.id, preoName: p.name }));
+  },
+  async listLabx() {
+    return MOCK_LABX;
+  },
+  async listQueue(date, checkupPreos) {
     const rows: MisQueueRow[] = [];
+    const ok = new Set(checkupPreos);
     for (let txn = 1; txn <= VISITS_PER_DAY; txn++) {
       const { c, pkg } = visit(date, txn);
+      if (!ok.has(mockPreoTxn(pkg))) continue; // ชุดที่ยังไม่จับคู่เป็นตรวจสุขภาพ ไม่เข้าคิว
       const vn = vnOf(date, txn);
       const items = rawResults(date, txn).map((r) => r.item);
       rows.push({
@@ -77,6 +95,7 @@ export const mockSource: MisSource = {
         name: c.name,
         sex: c.gender,
         packageCode: pkg,
+        preoTxns: [mockPreoTxn(pkg)],
         companyId: c.companyId,
         // MIS ถือว่าครบเมื่อผลออกครบตามที่สั่ง (TXN 13 คือ bug: แจ้งครบทั้งที่ขาด)
         resultsReady: MIS_BUG[txn] ? true : items.length >= expectedCount(pkg),

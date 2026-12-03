@@ -2,21 +2,18 @@
 
 import { Ico } from "@/components/Icons";
 import { Fragment, useState } from "react";
-import Link from "next/link";
 import { CUSTOMERS } from "@/lib/data";
 import { useCheckup } from "@/lib/store";
 import type { MappingConfig } from "@/lib/mapping";
+import MasterDataNav from "@/components/MasterDataNav";
 import PageHeader from "@/components/PageHeader";
 import SignPad from "@/components/SignPad";
 
-type Tab = "units" | "groups" | "doctors" | "companies" | "packages";
+type Tab = "doctors" | "companies";
 
 const TABS: { key: Tab; label: string }[] = [
-  { key: "units", label: "หน่วยวัด" },
-  { key: "groups", label: "กลุ่มการตรวจ" },
   { key: "doctors", label: "แพทย์" },
   { key: "companies", label: "บริษัท/องค์กร" },
-  { key: "packages", label: "แพ็กเกจตรวจ" },
 ];
 
 const TH = "border border-[#e3ebf7] px-3 py-2 text-left text-xs font-bold text-[#0e4a9a]";
@@ -26,7 +23,7 @@ const IN = "w-full rounded border border-gray-200 px-2 py-1 text-sm focus:border
 export default function MasterPage() {
   const { config, setConfig, txns } = useCheckup();
   const [draft, setDraft] = useState<MappingConfig>(config);
-  const [tab, setTab] = useState<Tab>("units");
+  const [tab, setTab] = useState<Tab>("doctors");
   const [msg, setMsg] = useState("");
 
   const dirty = JSON.stringify(draft) !== JSON.stringify(config);
@@ -42,14 +39,7 @@ export default function MasterPage() {
         icon="database"
         tone="cyan"
         title="Master Data"
-        subtitle={
-          <>
-            ข้อมูลหลักที่ใช้ทั้งระบบ แก้ที่นี่ที่เดียว ทุกหน้าใช้ตามทันที ·{" "}
-            <Link href="/mapping" className="font-semibold text-[#1259bd] underline">
-              ไปหน้า mapping โครงสร้างดึงข้อมูล →
-            </Link>
-          </>
-        }
+        subtitle="จัดการรายชื่อแพทย์และบริษัทที่ใช้ในระบบ"
         actions={
           <>
             <button
@@ -72,6 +62,7 @@ export default function MasterPage() {
           </>
         }
       />
+      <MasterDataNav current="/master" />
       {dirty && (
         <div className="mt-3 rounded-xl bg-amber-50 px-4 py-2 text-xs text-amber-700">
           มีการแก้ที่ยังไม่บันทึก
@@ -81,8 +72,7 @@ export default function MasterPage() {
 
       <div className="mt-5 flex gap-2 overflow-x-auto rounded-2xl bg-white p-2 shadow-sm ring-1 ring-[#e5e7eb]">
         {TABS.map((t) => {
-          const n =
-            t.key === "units" ? draft.units.length : t.key === "groups" ? draft.groups.length : t.key === "doctors" ? draft.doctors.length : t.key === "companies" ? draft.companies.length : draft.packageMeta.length;
+          const n = draft[t.key].length;
           const active = tab === t.key;
           return (
             <button
@@ -101,8 +91,6 @@ export default function MasterPage() {
       </div>
 
       <div className="mt-4 rounded-[24px] border border-[#e5e7eb] bg-white p-5 shadow-sm">
-        {tab === "units" && <UnitsTab draft={draft} setDraft={setDraft} />}
-        {tab === "groups" && <GroupsTab draft={draft} setDraft={setDraft} />}
         {tab === "doctors" && (
           <DoctorsTab draft={draft} setDraft={setDraft} usedNames={txns.map((t) => t.doctor ?? "")} />
         )}
@@ -115,9 +103,6 @@ export default function MasterPage() {
               ...CUSTOMERS.map((c) => c.companyId ?? ""),
             ]}
           />
-        )}
-        {tab === "packages" && (
-          <PackagesTab draft={draft} setDraft={setDraft} usedCodes={txns.map((t) => t.packageId)} />
         )}
       </div>
     </div>
@@ -136,148 +121,6 @@ function DelBtn({ disabled, title, onClick }: { disabled: boolean; title: string
     >
       ✕ ลบ
     </button>
-  );
-}
-
-/* ---------- หน่วยวัด ---------- */
-function UnitsTab({ draft, setDraft }: { draft: MappingConfig; setDraft: SetDraft }) {
-  const [code, setCode] = useState("");
-  const [th, setTh] = useState("");
-  return (
-    <div>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          const c = code.trim();
-          if (!c || draft.units.some((u) => u.code === c)) return;
-          setDraft((d) => ({ ...d, units: [...d.units, { code: c, th: th.trim() || c }] }));
-          setCode("");
-          setTh("");
-        }}
-        className="mb-3 flex gap-2"
-      >
-        <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="code เช่น mmol/L" className="w-40 rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-3 py-1.5 font-mono text-sm" />
-        <input value={th} onChange={(e) => setTh(e.target.value)} placeholder="ชื่อไทย" className="w-52 rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-3 py-1.5 text-sm" />
-        <button className="rounded-lg bg-[#1259bd] px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[#0e4a9a]">＋ เพิ่มหน่วย</button>
-      </form>
-      <table className="w-full border border-gray-200 text-sm">
-        <thead className="bg-[#eef4fd]">
-          <tr>
-            <th className={`${TH} w-40`}>Code</th>
-            <th className={TH}>ชื่อไทย</th>
-            <th className={`${TH} w-28`}>ใช้ใน mapping</th>
-            <th className={`${TH} w-20`}></th>
-          </tr>
-        </thead>
-        <tbody>
-          {draft.units.map((u, idx) => {
-            const useCount = draft.items.filter((i) => i.unit === u.code).length;
-            return (
-              <tr key={idx}>
-                <td className={`${TD} font-mono text-xs font-semibold text-gray-700`}>
-                  {u.code === "" ? "(ไม่มีหน่วย)" : u.code}
-                </td>
-                <td className={TD}>
-                  <input
-                    value={u.th}
-                    onChange={(e) =>
-                      setDraft((d) => ({
-                        ...d,
-                        units: d.units.map((x, i) => (i === idx ? { ...x, th: e.target.value } : x)),
-                      }))
-                    }
-                    className={IN}
-                  />
-                </td>
-                <td className={`${TD} text-center text-xs text-gray-500`}>
-                  {useCount > 0 ? `${useCount} รายการ` : "—"}
-                </td>
-                <td className={`${TD} text-center`}>
-                  {u.code !== "" && (
-                    <DelBtn
-                      disabled={useCount > 0}
-                      title={useCount > 0 ? "มีรายการใช้อยู่ — ลบไม่ได้" : "ลบหน่วยนี้"}
-                      onClick={() =>
-                        setDraft((d) => ({ ...d, units: d.units.filter((_, i) => i !== idx) }))
-                      }
-                    />
-                  )}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-/* ---------- กลุ่มการตรวจ ---------- */
-function GroupsTab({ draft, setDraft }: { draft: MappingConfig; setDraft: SetDraft }) {
-  const [name, setName] = useState("");
-  return (
-    <div>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          const g = name.trim();
-          if (!g || draft.groups.includes(g)) return;
-          setDraft((d) => ({ ...d, groups: [...d.groups, g] }));
-          setName("");
-        }}
-        className="mb-3 flex gap-2"
-      >
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="ชื่อกลุ่มใหม่ เช่น Hormone" className="w-52 rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-3 py-1.5 text-sm" />
-        <button className="rounded-lg bg-[#1259bd] px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[#0e4a9a]">＋ เพิ่มกลุ่ม</button>
-      </form>
-      <table className="w-full border border-gray-200 text-sm">
-        <thead className="bg-[#eef4fd]">
-          <tr>
-            <th className={`${TH} w-64`}>ชื่อกลุ่ม</th>
-            <th className={`${TH} w-28`}>จำนวนรายการ</th>
-            <th className={TH}>หมายเหตุ</th>
-            <th className={`${TH} w-20`}></th>
-          </tr>
-        </thead>
-        <tbody>
-          {draft.groups.map((g, idx) => {
-            const useCount = draft.items.filter((i) => i.group === g).length;
-            return (
-              <tr key={idx}>
-                <td className={TD}>
-                  <input
-                    value={g}
-                    onChange={(e) => {
-                      const nv = e.target.value;
-                      setDraft((d) => ({
-                        ...d,
-                        groups: d.groups.map((x, i) => (i === idx ? nv : x)),
-                        // เปลี่ยนชื่อกลุ่ม → เลื่อนรายการที่สังกัดอยู่ตามไปด้วย
-                        items: d.items.map((i) => (i.group === g ? { ...i, group: nv } : i)),
-                      }));
-                    }}
-                    className={IN}
-                  />
-                </td>
-                <td className={`${TD} text-center text-xs text-gray-500`}>{useCount} รายการ</td>
-                <td className={`${TD} text-xs text-gray-400`}>
-                  {useCount > 0 ? "แก้ชื่อได้ — รายการใน mapping เลื่อนตามอัตโนมัติ" : "ยังไม่มีรายการสังกัด"}
-                </td>
-                <td className={`${TD} text-center`}>
-                  <DelBtn
-                    disabled={useCount > 0}
-                    title={useCount > 0 ? "มีรายการใช้อยู่ — ลบไม่ได้" : "ลบกลุ่มนี้"}
-                    onClick={() =>
-                      setDraft((d) => ({ ...d, groups: d.groups.filter((_, i) => i !== idx) }))
-                    }
-                  />
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
   );
 }
 
@@ -602,129 +445,6 @@ function CompaniesTab({
                     title={inUse ? "มีข้อมูลผูกอยู่ — ลบไม่ได้" : "ลบ"}
                     onClick={() =>
                       setDraft((d) => ({ ...d, companies: d.companies.filter((_, i) => i !== idx) }))
-                    }
-                  />
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-/* ---------- แพ็กเกจ ---------- */
-function PackagesTab({
-  draft,
-  setDraft,
-  usedCodes,
-}: {
-  draft: MappingConfig;
-  setDraft: SetDraft;
-  usedCodes: string[];
-}) {
-  const [code, setCode] = useState("");
-  const [name, setName] = useState("");
-  return (
-    <div>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          const c = code.trim();
-          const n = name.trim();
-          if (!c || !n || draft.packageMeta.some((p) => p.code === c)) return;
-          setDraft((d) => ({
-            ...d,
-            packageMeta: [...d.packageMeta, { code: c, name: n, price: 0, hasEkg: false }],
-            packages: { ...d.packages, [c]: [] },
-          }));
-          setCode("");
-          setName("");
-        }}
-        className="mb-3 flex gap-2"
-      >
-        <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="รหัส เช่น CU-VIP" className="w-28 rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-3 py-1.5 font-mono text-sm" />
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="ชื่อแพ็กเกจ" className="w-72 rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-3 py-1.5 text-sm" />
-        <button className="rounded-lg bg-[#1259bd] px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[#0e4a9a]">＋ เพิ่มแพ็กเกจ</button>
-      </form>
-      <table className="w-full border border-gray-200 text-sm">
-        <thead className="bg-[#eef4fd]">
-          <tr>
-            <th className={`${TH} w-24`}>รหัส</th>
-            <th className={TH}>ชื่อแพ็กเกจ</th>
-            <th className={`${TH} w-28`}>ราคา (บาท)</th>
-            <th className={`${TH} w-24`}>มี EKG</th>
-            <th className={`${TH} w-32`}>รายการตรวจ</th>
-            <th className={`${TH} w-20`}></th>
-          </tr>
-        </thead>
-        <tbody>
-          {draft.packageMeta.map((p, idx) => {
-            const inUse = usedCodes.includes(p.code);
-            return (
-              <tr key={idx}>
-                <td className={`${TD} font-mono text-xs text-gray-500`}>{p.code}</td>
-                <td className={TD}>
-                  <input
-                    value={p.name}
-                    onChange={(e) =>
-                      setDraft((d) => ({
-                        ...d,
-                        packageMeta: d.packageMeta.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)),
-                      }))
-                    }
-                    className={IN}
-                  />
-                </td>
-                <td className={TD}>
-                  <input
-                    type="number"
-                    value={p.price}
-                    onChange={(e) =>
-                      setDraft((d) => ({
-                        ...d,
-                        packageMeta: d.packageMeta.map((x, i) =>
-                          i === idx ? { ...x, price: Number(e.target.value) } : x
-                        ),
-                      }))
-                    }
-                    className={`${IN} font-mono text-xs`}
-                  />
-                </td>
-                <td className={`${TD} text-center`}>
-                  <input
-                    type="checkbox"
-                    checked={p.hasEkg}
-                    onChange={() =>
-                      setDraft((d) => ({
-                        ...d,
-                        packageMeta: d.packageMeta.map((x, i) =>
-                          i === idx ? { ...x, hasEkg: !x.hasEkg } : x
-                        ),
-                      }))
-                    }
-                    className="h-4 w-4 accent-teal-700"
-                    aria-label={`แพ็กเกจ ${p.code} มี EKG`}
-                  />
-                </td>
-                <td className={`${TD} text-center text-xs text-gray-500`}>
-                  {(draft.packages[p.code] ?? []).length} รายการ{" "}
-                  <Link href="/mapping" className="text-teal-700 underline">
-                    เลือก
-                  </Link>
-                </td>
-                <td className={`${TD} text-center`}>
-                  <DelBtn
-                    disabled={inUse}
-                    title={inUse ? "มีคิวตรวจใช้อยู่ — ลบไม่ได้" : "ลบ"}
-                    onClick={() =>
-                      setDraft((d) => {
-                        if (inUse) return d;
-                        const pk = { ...d.packages };
-                        delete pk[p.code];
-                        return { ...d, packageMeta: d.packageMeta.filter((_, i) => i !== idx), packages: pk };
-                      })
                     }
                   />
                 </td>

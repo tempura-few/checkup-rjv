@@ -16,6 +16,7 @@ const LINKS: { href: string; label: string; icon: IconName; staffOnly?: boolean;
   { href: "/", label: "Dashboard", icon: "dashboard", staffOnly: true },
   { href: "/insights", label: "สถิติ & ข้อมูลเชิงลึก", icon: "chart", staffOnly: true },
   { href: "/master", label: "Master Data", icon: "database", staffOnly: true },
+  { href: "/items", label: "คลังรายการตรวจ", icon: "clip", staffOnly: true },
   { href: "/mapping", label: "ตั้งค่า Mapping MIS", icon: "plug", staffOnly: true },
   { href: "/process", label: "Process / คิวงาน", icon: "process", staffOnly: true },
   { href: "/report", label: "รายงานรายบุคคล", icon: "report" },
@@ -30,6 +31,7 @@ const ROLE_LABEL: Record<SessionUser["role"], string> = {
 
 export default function Nav({ user }: { user: SessionUser }) {
   const pathname = usePathname();
+  const sectionPath = pathname === "/templates" || pathname === "/preo-map" ? "/master" : pathname;
   const [open, setOpen] = useState(false);
   const isDoctor = user.role === "DOCTOR";
   const { claims, now } = useClaims();
@@ -52,13 +54,13 @@ export default function Nav({ user }: { user: SessionUser }) {
       {/* เมนู */}
       <nav className="flex-1 overflow-y-auto px-3 py-2">
         {links.map((l) => {
-          const active = l.href === "/" ? pathname === "/" : pathname.startsWith(l.href);
+          const active = l.href === "/" ? sectionPath === "/" : sectionPath.startsWith(l.href);
           return (
             <Link
               key={l.href}
               onClick={() => setOpen(false)}
               href={l.href}
-              aria-current={active ? "page" : undefined}
+              aria-current={active ? l.href === pathname ? "page" : "location" : undefined}
               className={`group mb-1.5 flex items-center gap-3 rounded-2xl px-2.5 py-2 text-sm transition ${
                 active ? "bg-white font-semibold text-[#0e4a9a] shadow-sm" : "font-medium text-white/90 border border-white/10 hover:bg-white/15"
               }`}

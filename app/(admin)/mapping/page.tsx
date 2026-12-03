@@ -3,7 +3,6 @@
 import { Ico } from "@/components/Icons";
 import PageHeader from "@/components/PageHeader";
 import { useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import { PACKAGES, generateResults, type Sex } from "@/lib/data";
 import {
   applyMapping,
@@ -51,7 +50,6 @@ export default function MappingPage() {
         {
           key: "",
           group: "กลุ่มใหม่",
-          unit: "",
           lo: null,
           hi: null,
           textItem: false,
@@ -174,7 +172,7 @@ export default function MappingPage() {
         group: i.group,
         item: i.key,
         value: "(รอข้อมูลจริงจาก MIS)",
-        unit: i.unit,
+        unit: "",
         ref: refTextOf(i, previewSex),
         flag: "normal" as const,
       }));
@@ -310,14 +308,9 @@ export default function MappingPage() {
           </button>
         </div>
 
-        {/* master data จัดการที่หน้า /master — ที่นี่แค่เลือกใช้ */}
-        <div className="border-b border-gray-100 bg-gray-50/70 px-5 py-2 text-xs text-gray-500">
-          หน่วยวัด / กลุ่มตรวจ / แพทย์ / บริษัท / แพ็กเกจ = master data กลาง —{" "}
-          <Link href="/master" className="font-semibold text-teal-700 underline">
-            จัดการได้ที่เมนู Master Data
-          </Link>{" "}
-          คอลัมน์ “หน่วย” และ “กลุ่ม” ด้านล่างเป็น dropdown ที่ดึงจาก master เท่านั้น
-        </div>
+        <p className="border-b border-gray-100 bg-gray-50/70 px-5 py-2 text-xs text-gray-600">
+          หน่วยวัดแสดงตามข้อมูลที่ได้รับจาก MIS
+        </p>
 
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
@@ -330,7 +323,6 @@ export default function MappingPage() {
                 <th className="px-2 py-2" title="reg: ชื่อช่อง · lab: รหัสย่อยใน lab.lst = labx.code (เช่น BUN หรือ L01:BUN) · radlbl: รหัส X-ray">
                   ช่อง / รหัส
                 </th>
-                <th className="px-2 py-2">หน่วย</th>
                 <th className="px-2 py-2">เกณฑ์ปกติ (ต่ำ–สูง)</th>
                 <th className="px-2 py-2">แปลงค่า</th>
                 <th className="px-2 py-2" title="ผลออกช้า (เช่น Pap smear) — เริ่มใบประเมินได้โดยไม่ต้องรอ แล้วออกฉบับเพิ่มเติมภายหลัง">
@@ -428,23 +420,6 @@ export default function MappingPage() {
                           className="w-28 rounded border border-gray-200 px-1.5 py-1 font-mono"
                         />
                       )}
-                    </td>
-                    <td className="px-2 py-1.5">
-                      <select
-                        value={it.unit}
-                        onChange={(e) => up({ unit: e.target.value })}
-                        className="w-24 rounded border border-gray-200 px-1.5 py-1"
-                        title={draft.units.find((u) => u.code === it.unit)?.th}
-                      >
-                        {!draft.units.some((u) => u.code === it.unit) && (
-                          <option value={it.unit}>{it.unit} (นอก master)</option>
-                        )}
-                        {draft.units.map((u) => (
-                          <option key={u.code} value={u.code}>
-                            {u.code === "" ? "(ไม่มีหน่วย)" : u.code}
-                          </option>
-                        ))}
-                      </select>
                     </td>
                     <td className="px-2 py-1.5">
                       {it.textItem ? (

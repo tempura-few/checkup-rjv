@@ -1,4 +1,5 @@
 import type { LabResult } from "../data";
+import type { LabxOption, PreoPackage } from "../report-template";
 
 // ============================================================
 // สัญญาข้อมูลระหว่างระบบเรา ↔ MIS (อ่านอย่างเดียว)
@@ -13,7 +14,8 @@ export type MisQueueRow = {
   hn: string;
   name: string;
   sex?: "ชาย" | "หญิง"; // ใช้เลือกเกณฑ์ปกติตามเพศ
-  packageCode: string;
+  packageCode: string; // preo.code ของชุดแรกที่เป็นตรวจสุขภาพ (แสดงผล)
+  preoTxns: number[]; // ชุดตรวจสุขภาพทั้งหมดของ visit (preo.txn) — visit หนึ่งมีได้หลายชุด
   companyId?: string;
   resultsReady: boolean; // MIS แจ้งว่าผลครบ (ระบบเราตรวจซ้ำเทียบกับรายการในแพ็กเกจเอง)
   resultCount: number;
@@ -30,8 +32,12 @@ export type MisResults = {
 
 export interface MisSource {
   name: string;
-  listQueue(date: string): Promise<MisQueueRow[]>;
+  // checkupPreos = preo.txn ที่จับคู่เป็นตรวจสุขภาพแล้ว (ตาราง PreoMap) — visit ที่ไม่มีชุดเหล่านี้ไม่เข้าคิว
+  listQueue(date: string, checkupPreos: number[]): Promise<MisQueueRow[]>;
   getResults(vn: string): Promise<Omit<MisResults, "hash" | "fetchedAt"> | null>;
   // รายการที่มีผลแล้วของหลาย visit (ใช้ตามผลที่ออกช้าของเคสที่เซ็นไปแล้ว)
   receivedItems(vns: string[]): Promise<Record<string, string[]>>;
+  findPreosByCode(code: string): Promise<PreoPackage[]>;
+  // รายการแล็บย่อยทั้งหมดจาก labx — ใช้เลือกรายการเข้าหัวข้อผลสรุป
+  listLabx(): Promise<LabxOption[]>;
 }

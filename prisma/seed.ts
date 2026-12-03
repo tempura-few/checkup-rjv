@@ -1,14 +1,13 @@
 import "dotenv/config";
 import { PrismaClient } from "../lib/generated/prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { DEFAULT_TOPICS, itemKey } from "../lib/report-template";
 import bcrypt from "bcryptjs";
 import {
   COMPANIES,
   CUSTOMERS,
-  PACKAGES,
   SEED_TRANSACTIONS,
   generateResults,
-  mockSignature,
   type Transaction as SeedTxn,
 } from "../lib/data";
 import { defaultMapping } from "../lib/mapping";
@@ -26,17 +25,16 @@ async function main() {
   await prisma.transaction.deleteMany();
   await prisma.user.deleteMany();
   await prisma.doctor.deleteMany();
-  await prisma.mappingItem.deleteMany();
-  await prisma.unit.deleteMany();
-  await prisma.groupDef.deleteMany();
+  await prisma.preoMap.deleteMany();
+  await prisma.resultTopic.deleteMany();
+  await prisma.item.deleteMany();
   await prisma.connectionSetting.deleteMany();
-  await prisma.package.deleteMany();
   await prisma.customer.deleteMany();
   await prisma.company.deleteMany();
 
   const cfg = defaultMapping();
 
-  console.log("seed: companies/customers/packages…");
+  console.log("seed: companies/customers…");
   await prisma.company.createMany({ data: COMPANIES.map((c) => ({ id: c.id, name: c.name })) });
   await prisma.customer.createMany({
     data: CUSTOMERS.map((c) => ({
@@ -49,37 +47,9 @@ async function main() {
       companyId: c.companyId ?? null,
     })),
   });
-  await prisma.package.createMany({
-    data: PACKAGES.map((p) => {
-      const meta = cfg.packageMeta.find((m) => m.code === p.id);
-      return {
-        id: p.id,
-        name: meta?.name ?? p.name,
-        price: meta?.price ?? 0,
-        hasEkg: meta?.hasEkg ?? p.hasEkg,
-        itemKeys: cfg.packages[p.id] ?? [],
-      };
-    }),
-  });
 
-  console.log("seed: master data (units/groups/mapping/connection)…");
-  await prisma.unit.createMany({ data: cfg.units.map((u) => ({ code: u.code, th: u.th })) });
-  await prisma.groupDef.createMany({ data: cfg.groups.map((g) => ({ name: g })) });
-  await prisma.mappingItem.createMany({
-    data: cfg.items.map((i) => ({
-      key: i.key,
-      group: i.group,
-      unit: i.unit,
-      lo: i.lo,
-      hi: i.hi,
-      textItem: i.textItem,
-      misTable: i.misTable,
-      misColumn: i.misColumn,
-      transform: i.transform,
-      enabled: i.enabled,
-      custom: i.custom ?? false,
-    })),
-  });
+  console.log("seed: master data (units/connection) + หัวข้อผลสรุป…");
+  await seedResultTopics();
   await prisma.connectionSetting.create({
     data: {
       id: 1,
@@ -182,13 +152,33 @@ async function main() {
   const counts = {
     companies: await prisma.company.count(),
     customers: await prisma.customer.count(),
-    packages: await prisma.package.count(),
-    mappingItems: await prisma.mappingItem.count(),
+    topics: await prisma.resultTopic.count(),
+    items: await prisma.item.count(),
     users: await prisma.user.count(),
     transactions: await prisma.transaction.count(),
     labResults: await prisma.labResult.count(),
   };
   console.log("seed เสร็จ:", counts);
+}
+
+async function seedResultTopics() {
+  for (const [sort, topic] of DEFAULT_TOPICS.entries()) {
+    await prisma.resultTopic.create({
+      data: {
+        name: topic.name,
+        sort,
+        items: {
+          create: topic.items.map((item, position) => {
+            const identity = itemKey(item);
+            return {
+              sort: position,
+              item: { connectOrCreate: { where: { identity }, create: { ...item, identity } } },
+            };
+          }),
+        },
+      },
+    });
+  }
 }
 
 main()

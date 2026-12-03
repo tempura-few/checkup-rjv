@@ -10,7 +10,6 @@ import { COMPANIES, DOCTORS, GROUP_ITEMS, PACKAGES, mockSignature, type LabResul
 export type MappingItem = {
   key: string; // ชื่อรายการในรายงาน เช่น "Hemoglobin"
   group: string; // กลุ่มในรายงาน เช่น "CBC"
-  unit: string;
   lo: number | null; // เกณฑ์ต่ำสุด (null = ไม่จำกัด)
   hi: number | null; // เกณฑ์สูงสุด
   // เกณฑ์เฉพาะผู้หญิง — ไม่ระบุ (null/undefined ทั้งคู่) = ใช้ lo/hi เดียวกัน
@@ -26,30 +25,6 @@ export type MappingItem = {
   enabled: boolean;
   custom?: boolean; // รายการที่ผู้ใช้เพิ่มเอง (แก้ชื่อ/ลบได้ — รายการตั้งต้นปิดได้อย่างเดียว)
 };
-
-// Master data หน่วยวัด — คอลัมน์ "หน่วย" ในตาราง mapping เลือกจากที่นี่เท่านั้น
-export type UnitDef = { code: string; th: string };
-
-export const DEFAULT_UNITS: UnitDef[] = [
-  { code: "", th: "ไม่มีหน่วย (ผลข้อความ/คะแนน)" },
-  { code: "mg/dL", th: "มิลลิกรัมต่อเดซิลิตร" },
-  { code: "g/dL", th: "กรัมต่อเดซิลิตร" },
-  { code: "U/L", th: "ยูนิตต่อลิตร" },
-  { code: "%", th: "เปอร์เซ็นต์" },
-  { code: "/µL", th: "ต่อไมโครลิตร" },
-  { code: "x10³/µL", th: "พันต่อไมโครลิตร" },
-  { code: "ng/mL", th: "นาโนกรัมต่อมิลลิลิตร" },
-  { code: "µIU/mL", th: "ไมโครยูนิตต่อมิลลิลิตร" },
-  { code: "mmol/L", th: "มิลลิโมลต่อลิตร" },
-  { code: "mm/hr", th: "มิลลิเมตรต่อชั่วโมง" },
-  { code: "kg", th: "กิโลกรัม" },
-  { code: "cm", th: "เซนติเมตร" },
-  { code: "kg/m²", th: "กิโลกรัมต่อตารางเมตร (BMI)" },
-  { code: "mmHg", th: "มิลลิเมตรปรอท" },
-  { code: "ครั้ง/นาที", th: "ครั้งต่อนาที" },
-  { code: "mL/min/1.73m²", th: "มิลลิลิตร/นาที/1.73 ตร.ม. (eGFR)" },
-  { code: "ระดับ", th: "ระดับ (เช่น Visceral Fat)" },
-];
 
 // ---- master data ตัวอื่น ๆ (จัดการที่หน้า /master) ----
 export type DoctorDef = {
@@ -71,7 +46,6 @@ export type MappingConfig = {
   };
   items: MappingItem[];
   packages: Record<string, string[]>; // packageCode -> item keys
-  units: UnitDef[]; // master data หน่วยวัด
   groups: string[]; // master data กลุ่มการตรวจ
   doctors: DoctorDef[]; // master data แพทย์
   companies: CompanyDef[]; // master data บริษัท/องค์กร
@@ -227,7 +201,6 @@ export function defaultMapping(): MappingConfig {
       items.push({
         key: d.item,
         group,
-        unit: d.unit,
         lo: p.lo,
         hi: p.hi,
         loF: pf?.lo ?? null,
@@ -254,7 +227,6 @@ export function defaultMapping(): MappingConfig {
     },
     items,
     packages,
-    units: DEFAULT_UNITS.map((u) => ({ ...u })),
     groups: Object.keys(GROUP_ITEMS),
     // แพทย์ seed มีลายเซ็น + บัญชี login ตัวอย่าง — สาธิต flow "หมอ login → ลายเซ็นลงอัตโนมัติ"
     doctors: DOCTORS.map((d, i) => ({
@@ -273,7 +245,7 @@ export function defaultMapping(): MappingConfig {
   };
 }
 
-// ใช้ config ทับลงบนผลที่ดึงมา: ตัดรายการที่ปิด, แก้ group/unit/ref, คำนวณ flag ใหม่จากเกณฑ์ใน config
+// ใช้ config ทับลงบนผลที่ดึงมา: ตัดรายการที่ปิด, แก้ group/ref, คำนวณ flag ใหม่จากเกณฑ์ใน config
 export function applyMapping(results: LabResult[], cfg: MappingConfig, sex?: Sex): LabResult[] {
   const byKey = new Map(cfg.items.map((i) => [i.key, i]));
   const out: LabResult[] = [];
@@ -281,7 +253,7 @@ export function applyMapping(results: LabResult[], cfg: MappingConfig, sex?: Sex
     const m = byKey.get(r.item);
     if (!m || !m.enabled) continue;
     if (m.textItem) {
-      out.push({ ...r, group: m.group, unit: m.unit, ref: refTextOf(m, sex) });
+      out.push({ ...r, group: m.group, ref: refTextOf(m, sex) });
       continue;
     }
     const v = parseFloat(r.value.replace(/,/g, ""));
@@ -293,7 +265,7 @@ export function applyMapping(results: LabResult[], cfg: MappingConfig, sex?: Sex
       else if (lo != null && v < lo * 1.05) flag = "borderline";
       else if (hi != null && v > hi * 0.95) flag = "borderline";
     }
-    out.push({ ...r, group: m.group, unit: m.unit, ref: refTextOf(m, sex), flag });
+    out.push({ ...r, group: m.group, ref: refTextOf(m, sex), flag });
   }
   return out;
 }
@@ -338,7 +310,7 @@ export function buildQueryPreview(cfg: MappingConfig): string {
       `# map ฟิลด์กลับเข้ารายงาน:`,
       ...cfg.items
         .filter((i) => i.enabled)
-        .map((i) => `$.transactions[*].${i.misColumn}  ->  ${i.group} / ${i.key} (${i.unit})`),
+        .map((i) => `$.transactions[*].${i.misColumn}  ->  ${i.group} / ${i.key}`),
     ].join("\n");
   }
   return [
