@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 
-// กัน hydration mismatch: master data / session อยู่ฝั่ง client (localStorage)
-// เซิร์ฟเวอร์มองไม่เห็น → ให้ทุกหน้าเรนเดอร์หลัง mount เท่านั้น
+const subscribe = () => () => {};
+
+// รอข้อมูลใน localStorage เฉพาะเนื้อหาหน้าฝั่งเจ้าหน้าที่
 export default function ClientOnly({ children }: { children: ReactNode }) {
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
-  if (!mounted) {
+  const hydrated = useSyncExternalStore(subscribe, () => true, () => false);
+  if (!hydrated) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center text-sm text-gray-400">
         กำลังโหลดระบบ…

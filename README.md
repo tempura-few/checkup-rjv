@@ -27,10 +27,12 @@ MIS_SOURCE=mock
 npx prisma generate --config prisma7.config.ts
 npx prisma migrate deploy --config prisma7.config.ts
 npx prisma db seed --config prisma7.config.ts
-npm run dev
+npm run build
+npm start
 ```
 
 ใช้คำสั่ง seed กับฐานข้อมูลทดสอบใหม่ เพราะคำสั่งนี้ล้างและสร้างข้อมูลตั้งต้นใหม่
+ชุดคำสั่งนี้ปิด Fast Refresh สำหรับการทดสอบผ่านเบราว์เซอร์ ใช้ `npm run dev` เมื่อต้องการแก้โค้ดและดูผลทันที
 
 ### ลองจับคู่ชุดตรวจ
 
