@@ -46,10 +46,12 @@ next-env.d.ts
 /data/inbox.json
 
 # ไฟล์เฉพาะเครื่อง/เครื่องมือ AI
+/.claude/launch.json
 /.claude/worktrees/
 /.zcode/
 /.windsurf/
 
 # ไฟล์ช่วยทดสอบในเครื่อง ไม่ต้องขึ้น git
+/example-data/RVJ/
 public/dev-seed-doctor-queue.html
 push-checkup.bat
