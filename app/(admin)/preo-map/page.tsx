@@ -453,7 +453,7 @@ function PackageEditor({ row, topics, saving, error, onCreateTopic, onSave }: {
         <div className="grid gap-4">
           <label className="grid max-w-sm gap-1 text-sm font-semibold text-slate-700">
             การนำเข้าคิว
-            <select className={IN} value={classification} required onChange={(event) => {
+            <select className="w-full" value={classification} required onChange={(event) => {
               const value = event.target.value;
               if (value === "" || value === "checkup" || value === "not") setClassification(value);
             }}>
@@ -507,7 +507,7 @@ function PackageEditor({ row, topics, saving, error, onCreateTopic, onSave }: {
               )}
               <label className="grid max-w-sm gap-1 text-sm font-medium text-slate-700">
                 เพิ่มหัวข้อผลสรุป
-                <select className={IN} value="" onChange={(event) => {
+                <select className="w-full" value="" onChange={(event) => {
                   const value = event.target.value;
                   if (value === "new") {
                     setNewTopic("");

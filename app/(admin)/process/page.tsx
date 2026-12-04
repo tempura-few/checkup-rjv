@@ -405,7 +405,6 @@ function ProcessInner() {
             setCompany(e.target.value);
             resetView();
           }}
-          className="rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm bg-white px-2 py-1.5"
         >
           <option value="all">ทุกบริษัท</option>
           <option value="none">บุคคล (ไม่มีบริษัท)</option>
@@ -421,7 +420,6 @@ function ProcessInner() {
             setPkg(e.target.value);
             resetView();
           }}
-          className="rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm bg-white px-2 py-1.5"
         >
           <option value="all">ทุก Package</option>
           {pkgIds.map((id) => (
@@ -436,7 +434,6 @@ function ProcessInner() {
             setDate(e.target.value);
             resetView();
           }}
-          className="rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm bg-white px-2 py-1.5"
         >
           <option value="all">ทุกวันที่</option>
           {dates.map((d) => (

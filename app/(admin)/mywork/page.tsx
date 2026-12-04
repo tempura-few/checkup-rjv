@@ -192,12 +192,12 @@ export default function MyWorkPage() {
                 <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#1f6fd6]"><Icon name="search" size={16} /></span>
                 <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหาชื่อ, HN, เลข TXN…" className="w-full rounded-xl border border-gray-200 py-2.5 pl-9 pr-3" />
               </div>
-              <select value={st} onChange={(e) => setSt(e.target.value as "all" | "signed" | "issued")} className="rounded-xl border border-gray-200 bg-white px-3 py-2.5">
+              <select value={st} onChange={(e) => setSt(e.target.value as "all" | "signed" | "issued")}>
                 <option value="all">ทุกสถานะ</option>
                 <option value="signed">หมอเซ็นอนุมัติ (รอออกรายงาน)</option>
                 <option value="issued">ออกรายงานแล้ว</option>
               </select>
-              <select value={pk} onChange={(e) => setPk(e.target.value)} className="rounded-xl border border-gray-200 bg-white px-3 py-2.5">
+              <select value={pk} onChange={(e) => setPk(e.target.value)}>
                 <option value="all">ทุกแพ็กเกจ</option>
                 {pks.map((p) => <option key={p} value={p}>{packageOf(p).short}</option>)}
               </select>

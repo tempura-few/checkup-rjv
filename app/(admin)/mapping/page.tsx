@@ -230,7 +230,7 @@ export default function MappingPage() {
                   connection: { ...d.connection, type: e.target.value as typeof d.connection.type },
                 }))
               }
-              className="mt-1 w-full rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-2 py-1.5 text-sm"
+              className="mt-1 w-full"
             >
               <option value="mysql">MySQL read-only (query ตรง)</option>
               <option value="api">REST API (pull)</option>
@@ -354,7 +354,7 @@ export default function MappingPage() {
                       <select
                         value={it.group}
                         onChange={(e) => up({ group: e.target.value })}
-                        className="w-28 rounded border border-gray-200 px-1.5 py-1"
+                        className="w-28 px-1.5 py-1 text-xs"
                       >
                         {!draft.groups.includes(it.group) && (
                           <option value={it.group}>{it.group} (นอก master)</option>
@@ -386,7 +386,7 @@ export default function MappingPage() {
                           up({ misTable: e.target.value, misColumn: src?.columns?.[0]?.value ?? it.misColumn });
                         }}
                         title={MIS_SOURCES.find((x) => x.table === it.misTable)?.hint}
-                        className={`w-36 rounded border px-1.5 py-1 ${
+                        className={`w-36 px-1.5 py-1 text-xs ${
                           MIS_READABLE.has(it.misTable) ? "border-gray-200" : "border-amber-300 bg-amber-50 text-amber-800"
                         }`}
                       >
@@ -403,7 +403,7 @@ export default function MappingPage() {
                         <select
                           value={it.misColumn}
                           onChange={(e) => up({ misColumn: e.target.value })}
-                          className="w-28 rounded border border-gray-200 px-1.5 py-1 font-mono"
+                          className="w-28 px-1.5 py-1 font-mono text-xs"
                         >
                           {MIS_SOURCES.find((x) => x.table === it.misTable)!.columns!.map((c) => (
                             <option key={c.value} value={c.value} title={c.label}>
@@ -484,7 +484,7 @@ export default function MappingPage() {
                       <select
                         value={it.transform}
                         onChange={(e) => up({ transform: e.target.value as MappingItem["transform"] })}
-                        className="rounded border border-gray-200 px-1.5 py-1"
+                        className="px-1.5 py-1 text-xs"
                       >
                         <option value="raw">raw</option>
                         <option value="code_text">code→ข้อความ</option>
@@ -612,7 +612,7 @@ export default function MappingPage() {
                         addPkgItems(p.id, notIn.filter((i) => i.group === g).map((i) => i.key));
                       } else if (v) addPkgItems(p.id, [v]);
                     }}
-                    className="w-full rounded-lg border border-dashed border-teal-300 bg-teal-50/40 px-2 py-1.5 text-xs text-teal-800 disabled:border-gray-200 disabled:bg-gray-50 disabled:text-gray-400"
+                    className="w-full py-1.5 text-xs"
                   >
                     <option value="">{notIn.length ? `+ เพิ่มรายการตรวจ (${notIn.length})` : "ครบทุกรายการแล้ว"}</option>
                     {groupsOf(notIn).map((g) => {
@@ -662,7 +662,7 @@ export default function MappingPage() {
                 <select
                   value={newPkg.copyFrom}
                   onChange={(e) => setNewPkg({ ...newPkg, copyFrom: e.target.value })}
-                  className="rounded border border-gray-300 bg-white px-2 py-1"
+                  className="py-1"
                 >
                   <option value="">แพ็กเกจว่าง (เลือกรายการเอง)</option>
                   {draft.packageMeta.map((p) => (
@@ -705,7 +705,7 @@ export default function MappingPage() {
             <select
               value={previewPkg}
               onChange={(e) => setPreviewPkg(e.target.value)}
-              className="rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-2 py-1 text-xs"
+              className="py-1 text-xs"
             >
               {draft.packageMeta.map((p) => (
                 <option key={p.code} value={p.code}>
@@ -719,7 +719,7 @@ export default function MappingPage() {
               onChange={(e) => setPreviewSexPick(e.target.value as Sex)}
               aria-label="เพศของคนไข้ตัวอย่าง"
               title={pkgSex ? "แพ็กเกจนี้กำหนดเพศไว้แล้ว" : "เลือกเพศเพื่อดูเกณฑ์ปกติที่ใช้"}
-              className="rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm px-2 py-1 text-xs disabled:bg-gray-50 disabled:text-gray-500"
+              className="py-1 text-xs"
             >
               <option value="ชาย">ชาย</option>
               <option value="หญิง">หญิง</option>

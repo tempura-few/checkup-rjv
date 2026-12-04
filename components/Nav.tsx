@@ -20,7 +20,7 @@ const LINKS: { href: string; label: string; icon: IconName; staffOnly?: boolean;
   { href: "/mapping", label: "ตั้งค่า Mapping MIS", icon: "plug", staffOnly: true },
   { href: "/process", label: "Process / คิวงาน", icon: "process", staffOnly: true },
   { href: "/report", label: "รายงานรายบุคคล", icon: "report" },
-  { href: "/company", label: "รายงานบริษัท (Excel)", icon: "building", staffOnly: true },
+  { href: "/company", label: "รายงานบริษัท", icon: "building", staffOnly: true },
 ];
 
 const ROLE_LABEL: Record<SessionUser["role"], string> = {

@@ -530,7 +530,7 @@ function Insights() {
             <Label>ค้นหา</Label>
             <input value={q} onChange={(e) => resetPage(setQ)(e.target.value)} placeholder="ชื่อ, HN หรือบริษัท" className="w-full border px-3 py-2 text-sm" />
             <Label>บริษัท / เอเจนซี่</Label>
-            <select value={company} onChange={(e) => resetPage(setCompany)(e.target.value)} className="w-full border px-3 py-2 text-sm">
+            <select value={company} onChange={(e) => resetPage(setCompany)(e.target.value)} className="w-full">
               <option value="all">ทุกบริษัท</option>
               <option value="none">บุคคลทั่วไป</option>
               {companies.map((c) => (
@@ -568,7 +568,7 @@ function Insights() {
           </div>
           <div>
             <Label>แพ็กเกจ</Label>
-            <select value={pkg} onChange={(e) => resetPage(setPkg)(e.target.value)} className="w-full border px-3 py-2 text-sm">
+            <select value={pkg} onChange={(e) => resetPage(setPkg)(e.target.value)} className="w-full">
               <option value="all">ทุกแพ็กเกจ</option>
               {getAllPackages().map((p) => (
                 <option key={p.id} value={p.id}>

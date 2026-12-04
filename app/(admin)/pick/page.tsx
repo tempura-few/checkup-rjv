@@ -196,22 +196,22 @@ export default function PickPage() {
           <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#1f6fd6]"><Icon name="search" size={16} /></span>
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหาชื่อ, HN, องค์กร…" className="w-full rounded-xl border border-gray-200 py-2.5 pl-9 pr-3" />
         </div>
-        <select value={sort} onChange={(e) => setSort(e.target.value as "old" | "new")} className="rounded-xl border border-gray-200 bg-white px-3 py-2.5">
+        <select value={sort} onChange={(e) => setSort(e.target.value as "old" | "new")}>
           <option value="old">เรียง: รอมานานสุดก่อน</option>
           <option value="new">เรียง: เข้าคิวล่าสุดก่อน</option>
         </select>
-        <select value={org} onChange={(e) => setOrg(e.target.value)} className="rounded-xl border border-gray-200 bg-white px-3 py-2.5">
+        <select value={org} onChange={(e) => setOrg(e.target.value)}>
           <option value="all">ทุกองค์กร/บริษัท</option>
           <option value="none">บุคคลทั่วไป</option>
           {getAllCompanies().map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
-        <select value={avail} onChange={(e) => setAvail(e.target.value as Avail)} className="rounded-xl border border-gray-200 bg-white px-3 py-2.5">
+        <select value={avail} onChange={(e) => setAvail(e.target.value as Avail)}>
           <option value="all">ทุกสถานะการเลือก</option>
           <option value="free">ว่าง เลือกได้</option>
           <option value="taken">มีหมอท่านอื่นตรวจอยู่</option>
           <option value="mine">ของฉัน</option>
         </select>
-        <select value={res} onChange={(e) => setRes(e.target.value as Res)} className="rounded-xl border border-gray-200 bg-white px-3 py-2.5">
+        <select value={res} onChange={(e) => setRes(e.target.value as Res)}>
           <option value="all">ผลตรวจทั้งหมด</option>
           <option value="abn">พบความผิดปกติ</option>
           <option value="normal">ปกติทั้งหมด</option>

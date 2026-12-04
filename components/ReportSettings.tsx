@@ -263,7 +263,7 @@ function ItemForm({ item, items, run, onClose }: {
       ) : (
         <label className="block max-w-sm text-sm font-semibold text-slate-700">
           แหล่งรายการตรวจ
-          <select autoFocus className={`${INPUT} mt-1`} value={source} onChange={(event) => {
+          <select autoFocus className="mt-1 w-full" value={source} onChange={(event) => {
             const next = SOURCES.find((entry) => entry === event.target.value);
             if (!next) return;
             setSource(next);

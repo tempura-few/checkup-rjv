@@ -61,6 +61,55 @@ body {
   font-family: var(--font-thai), "Noto Sans Thai", "Sarabun", "Leelawadee UI", "Segoe UI", Tahoma, sans-serif;
 }
 
+@layer components {
+  select:where(:not([multiple], [size])) {
+    @apply max-w-full cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 shadow-xs;
+  }
+
+  select:where(:not([multiple], [size], :disabled)):hover {
+    @apply border-blue-500;
+  }
+
+  select:where(:not([multiple], [size])):focus-visible {
+    @apply outline-2 outline-offset-2 outline-blue-600;
+  }
+
+  select:where(:not([multiple], [size])):disabled {
+    @apply cursor-not-allowed border-slate-200 bg-slate-50 text-slate-500;
+  }
+
+  @supports (appearance: base-select) and selector(::picker(select)) {
+    select:where(:not([multiple], [size])),
+    select:where(:not([multiple], [size]))::picker(select) {
+      appearance: base-select;
+    }
+
+    select:where(:not([multiple], [size]))::picker(select) {
+      @apply mt-1 max-h-72 max-w-[calc(100vw_-_2rem)] overflow-auto rounded-xl border border-slate-200 bg-white p-1 text-sm text-slate-800 shadow-lg;
+    }
+
+    select:where(:not([multiple], [size]))::picker-icon {
+      @apply ms-2 text-slate-500;
+    }
+
+    select:where(:not([multiple], [size])) option {
+      @apply gap-2 whitespace-normal rounded-md px-2.5 py-2;
+    }
+
+    select:where(:not([multiple], [size])) option:checked {
+      @apply bg-blue-50 font-semibold text-blue-800;
+    }
+
+    select:where(:not([multiple], [size])) option:where(:not(:disabled)):is(:hover, :focus-visible) {
+      @apply bg-blue-100 text-blue-950;
+    }
+
+    select:where(:not([multiple], [size])) option:disabled {
+      @apply cursor-not-allowed text-slate-400;
+    }
+  }
+}
+
 /* การ์ดบนหน้าจอ: มุมโค้งใหญ่ ขอบจาง เงานุ่ม (ไม่กระทบตอนพิมพ์) */
 @media screen {
   main .rounded-xl.bg-white {
