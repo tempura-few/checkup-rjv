@@ -4,13 +4,42 @@ Web prototype สำหรับระบบออกรายงานผลต
 โดยใช้ **Next.js 16 (App Router) + Tailwind CSS v4 + TypeScript**
 ข้อมูลทั้งหมดเป็น **ข้อมูลสมมติ (Assumption)** ยังไม่ต่อ MIS จริง
 
-## รันโปรเจกต์
+## รันบนเครื่องทดสอบ
+
+ใช้ Node.js 22.12 ขึ้นไปและ Docker Compose จากนั้นรันในโฟลเดอร์ที่ clone มา
 
 ```bash
-npm install
-npm run dev
-# เปิด http://localhost:3000
+npm ci
+docker compose up -d --wait db
 ```
+
+สร้าง `.env` สำหรับฐานข้อมูลทดสอบของเครื่องนี้
+
+```dotenv
+DATABASE_URL=postgresql://checkup:checkup@localhost:5432/checkup
+AUTH_SECRET=<ค่าที่ได้จาก openssl rand -base64 32>
+MIS_SOURCE=mock
+```
+
+ตั้งค่าฐานข้อมูล แล้วเปิด [http://localhost:3000](http://localhost:3000)
+
+```bash
+npx prisma generate --config prisma7.config.ts
+npx prisma migrate deploy --config prisma7.config.ts
+npx prisma db seed --config prisma7.config.ts
+npm run dev
+```
+
+ใช้คำสั่ง seed กับฐานข้อมูลทดสอบใหม่ เพราะคำสั่งนี้ล้างและสร้างข้อมูลตั้งต้นใหม่
+
+### ลองจับคู่ชุดตรวจ
+
+1. เข้าระบบด้วย `admin` / `admin123` แล้วเปิดหน้า **จับคู่ชุดตรวจ** (`/preo-map`)
+2. ค้นหารหัส `CU-STANDARD` จะเห็นชื่อ **Standard (12 รายการ)** และรายการแล็บ 8 รายการที่สั่งในชุดพร้อมหน่วยวัด
+3. เลือก **ชุดตรวจสุขภาพ** แล้วกด **บันทึกการจับคู่** จะเลือกหัวข้อผลสรุปตอนนี้หรือเพิ่มภายหลังก็ได้
+4. เปิด **คลังรายการตรวจ** (`/items`) ฐานที่เพิ่ง seed จะมี Hemoglobin, WBC และ Platelet เพิ่มเข้ามา 3 รายการ เมื่อบันทึกซ้ำ ระบบใช้รายการเดิม
+
+ตัวอย่าง `CU-STANDARD` ใช้ข้อมูล MIS จำลองที่มากับโค้ด จึงทดสอบได้จาก repo โดยไม่ต้องมีไฟล์ RVJ หรือเชื่อม MIS โรงพยาบาล
 
 ## โครงสร้างหน้าเว็บ
 

@@ -1,6 +1,7 @@
 import { CUSTOMERS, PACKAGES, generateResults, suggestPackage, type LabResult } from "../data";
+import { DEFAULT_TOPICS, type LabxOption } from "../report-template";
+import { preoLabItems, type PreordLabRow } from "./misw";
 import type { MisQueueRow, MisSource } from "./types";
-import { DEFAULT_TOPICS } from "../report-template";
 
 // ============================================================
 // MIS จำลอง — ทำตัวเหมือน DB view จริง:
@@ -62,13 +63,31 @@ function expectedCount(pkg: string) {
   return PACKAGES.find((p) => p.id === pkg)?.items?.length ?? 0;
 }
 
-// labx จำลอง = รายการแล็บในหัวข้อตั้งต้น
-const MOCK_LABX = DEFAULT_TOPICS.flatMap((t) => t.items)
-  .filter((i) => i.source === "lab" && i.ser != null)
-  .map((i) => ({ code: i.code, group: i.code === "L03" ? "Chemistry" : "Serology 1", ser: i.ser as number, item: i.name, unit: "" }));
-
 // แพ็กเกจจำลองทำตัวเป็นชุดตรวจ preo: preo.txn = 9000 + ลำดับใน PACKAGES
 const mockPreoTxn = (pkg: string) => 9000 + PACKAGES.findIndex((p) => p.id === pkg);
+
+const STANDARD_TXN = mockPreoTxn("CU-STANDARD");
+const MOCK_PREORD: PreordLabRow[] = [
+  { txn: STANDARD_TXN, code: "L03", name: "Chemistry", lst: "# REMARK;FBS;Cholesterol;Triglyceride;Creatinine;ALT (SGPT);@Approved" },
+  { txn: STANDARD_TXN, code: "MOCK-CBC", name: "CBC", lst: "Hemoglobin;WBC;Platelet;@Approved" },
+];
+
+const MOCK_CHEMISTRY_UNITS: Record<string, string> = {
+  FBS: "mg/dL",
+  Cholesterol: "mg/dL",
+  Triglyceride: "mg/dL",
+  Creatinine: "mg/dL",
+  "ALT (SGPT)": "U/L",
+};
+const MOCK_LABX: LabxOption[] = [
+  ...DEFAULT_TOPICS.flatMap(({ items }) => items).flatMap(({ source, code, ser, name }) => {
+    if (source !== "lab" || ser == null) return [];
+    return [{ code, group: code === "L03" ? "Chemistry" : "Serology 1", ser, item: name, unit: MOCK_CHEMISTRY_UNITS[name] ?? "" }];
+  }),
+  { code: "MOCK-CBC", group: "CBC", ser: 80001, item: "Hemoglobin", unit: "g/dL" },
+  { code: "MOCK-CBC", group: "CBC", ser: 80002, item: "WBC", unit: "/µL" },
+  { code: "MOCK-CBC", group: "CBC", ser: 80003, item: "Platelet", unit: "/µL" },
+];
 
 export const mockSource: MisSource = {
   name: "MIS (mock · จำลอง)",
@@ -76,8 +95,9 @@ export const mockSource: MisSource = {
     return PACKAGES.filter((p) => p.id.toLowerCase() === code.toLowerCase())
       .map((p) => ({ preoTxn: mockPreoTxn(p.id), preoCode: p.id, preoName: p.name }));
   },
-  async listPreoLabItems() {
-    return new Map();
+  async listPreoLabItems(preoIds) {
+    const requested = new Set(preoIds);
+    return preoLabItems(MOCK_PREORD.filter(({ txn }) => requested.has(txn)), MOCK_LABX);
   },
   async listLabx() {
     return MOCK_LABX;
